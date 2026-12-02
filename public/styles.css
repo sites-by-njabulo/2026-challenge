@@ -392,7 +392,7 @@ details.keep > .fold-body { padding-top: 6px; }
 
 /* ---------- Calls page: the Open quick look ---------- */
 .btn.sm.compact { padding: 0 12px; min-width: 52px; }
-dialog.peek { width: min(460px, calc(100vw - 24px)); }
+dialog.peek { width: min(560px, calc(100vw - 24px)); }
 .peek-list { margin: 0; display: grid; }
 .peek-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 48px; padding: 6px 0; border-bottom: 1px solid var(--rule); }
 .peek-row dt { flex: none; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; font-weight: 600; color: var(--muted); }
@@ -411,3 +411,15 @@ dialog.peek { width: min(460px, calc(100vw - 24px)); }
 @media (pointer: coarse), (max-width: 860px) { .peek a.mono, .peek-site { display: inline-flex; align-items: center; min-height: 44px; } }
 .peek-rank { display: grid; gap: 12px; }
 .peek-rank .peek-sub { margin-top: 6px; }
+
+/* call console in the Open pop-up (2026-12-02) */
+.peek-why { margin: -6px 0 0; }
+.peek-scriptsec, .peek-log { display: grid; gap: 10px; }
+.peek-tabs { flex-wrap: wrap; }
+.peek-tabs button { min-height: 44px; }
+.peek-script { max-height: 300px; font-size: 15px; line-height: 1.55; }
+.peek-obj { display: grid; gap: 8px; }
+.peek-obj details { border: 1px solid var(--rule-strong); border-radius: 8px; background: var(--white); }
+.peek-obj summary { cursor: pointer; padding: 12px 14px; min-height: 44px; font-weight: 600; display: flex; align-items: center; }
+.peek-obj .peek-ans { padding: 0 14px 14px; white-space: pre-wrap; line-height: 1.55; font-size: 15px; }
+.peek-log .field { display: grid; gap: 6px; }

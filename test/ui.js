@@ -218,7 +218,9 @@ const FIXED_NOW = process.env.FIXED_NOW || '2026-11-25T03:30:00Z'; // 22:30 East
     check('Open: shows owner, odds label, phone, location and the website link (new tab, noopener)', /Owner\s*Olive Owner/.test(peek.text) && /High odds/.test(peek.text) && /Phone/.test(peek.text) && /Location/.test(peek.text) && /open-panel-test\.example/.test(peek.text) && /^https:\/\/open-panel-test\.example/.test(peek.site) && /noopener/.test(peek.siteRel), peek);
     check('Open: shows the real ranking line, three competitors with rating, reviews and phone', /Ranks #5 of 79 on Google Maps for ‘plumber in Norristown PA’/.test(peek.text) && peek.comps === 3 && /Valdel Plumbing/.test(peek.text) && /4\.8 stars, 1,094 reviews/.test(peek.text) && /\(484\) 246-6888/.test(peek.text), peek.text);
     check('Open: the honest hint says the list is a snapshot and rankings move', /Seen on the day the list was scraped \(Wed 25 Nov\)\. Rankings move and shift by where the searcher is, so re-check before you say it on a call\./.test(peek.text), peek.text);
-    check('Open: light only, no script, no log form, no notes, no status controls, no history', peek.forms === 0 && !/\bscript\b|Log a contact|\bNotes\b|\bStatus\b|\bHistory\b|Timeline/i.test(peek.text), peek.text);
+    check('Open: call console, script tabs (Owner answers, Someone else, Objections), After the call log with who I spoke to, owner name, notes and outcome buttons, no status controls or history', /Owner answers/.test(peek.text) && /Someone else/.test(peek.text) && /Objections/.test(peek.text) && /After the call/.test(peek.text) && /Who I spoke to/.test(peek.text) && /Owner name/.test(peek.text) && /Spoke to owner/.test(peek.text) && !/\bStatus\b|\bHistory\b|Timeline/i.test(peek.text), peek.text);
+    const tabsInfo = await page.evaluate(async () => { const d = document.querySelector('dialog.peek[open]'); const btn = (t) => [...d.querySelectorAll('.peek-tabs button')].find((b) => b.textContent === t); const wait = (ms) => new Promise((r) => setTimeout(r, ms)); await wait(300); const owner = d.querySelector('.peek-script') ? d.querySelector('.peek-script').textContent : ''; btn('Someone else').click(); await wait(80); const gate = d.querySelector('.peek-script') ? d.querySelector('.peek-script').textContent : ''; btn('Objections').click(); await wait(80); const obj = [...d.querySelectorAll('.peek-obj summary')].map((x) => x.textContent); btn('Owner answers').click(); return { owner, gate, obj }; });
+    check('Open: the Someone else tab has the gatekeeper script and the Objections tab lists the objections', /owner/i.test(tabsInfo.gate) && /Always leave with/.test(tabsInfo.gate) && tabsInfo.obj.length >= 6 && tabsInfo.obj.includes('Not interested'), tabsInfo);
     check('Open: no em dash, no en dash and never the word cost in the panel', !/[–—]/.test(peek.text) && !/\bcost/i.test(peek.text), peek.text);
     check('Open: a small Call button inside the panel dials the number', peek.tel >= 2 && /Call/.test(peek.text), peek.tel);
     await page.keyboard.press('Escape');
@@ -230,8 +232,25 @@ const FIXED_NOW = process.env.FIXED_NOW || '2026-11-25T03:30:00Z'; // 22:30 East
     const noRank = await page.evaluate(() => document.querySelector('dialog.peek[open]').textContent.replace(/\s+/g, ' '));
     check('Open: a lead with no ranking data says so plainly and still shows the basics', /No ranking data for this one yet\./.test(noRank) && !/Ranks #/.test(noRank) && /Phone/.test(noRank) && /Website/.test(noRank), noRank);
     await page.click('dialog.peek[open] .dlg-foot button');
+
     await sleep(250);
     check('Open: the Close button closes it in one tap and focus goes back', await page.evaluate(() => !document.querySelector('dialog[open]') && document.activeElement.matches('button[data-open-lead]') && document.activeElement.closest('.row') === document.querySelectorAll('section .ledger .row')[1]), 1);
+    await page.evaluate(() => document.querySelectorAll('section .ledger .row')[1].querySelector('button[data-open-lead]').click());
+    await wait('dialog.peek[open]');
+    await sleep(300);
+    const peekLead = await page.evaluate(() => document.querySelectorAll('section .ledger .row')[1].querySelector('button[data-open-lead]').dataset.openLead);
+    await shot('02c3b-open-console');
+    await page.type('#pk-who', 'Pat, receptionist');
+    await page.$eval('#pk-owner', (e) => { e.value = ''; });
+    await page.type('#pk-owner', 'Dana Whitfield');
+    await page.type('#pk-notes', 'asked for an email');
+    await page.evaluate(() => [...document.querySelectorAll('dialog.peek[open] .outcomes button')].find((b) => b.textContent === 'Gatekeeper').click());
+    await page.waitForFunction(() => !document.querySelector('dialog.peek[open]'), { timeout: 5000 });
+    await sleep(400);
+    const logged = await page.evaluate(async (id) => { const r = await fetch('/api/leads/' + id).then((x) => x.json()); const c = (r.contacts || []).find((k) => /Spoke to: Pat, receptionist/.test(k.note || '')); return { owner: r.lead.owner_name, note: c && c.note, outcome: c && c.outcome, channel: c && c.channel }; }, peekLead);
+    check('Open: logging from the pop-up saves a call with who I spoke to and notes, saves the owner name on the lead, and closes the pop-up', logged.owner === 'Dana Whitfield' && logged.outcome === 'gatekeeper' && logged.channel === 'call' && /asked for an email/.test(logged.note || ''), logged);
+    await shot('02c4-calls-open-logged');
+    void peekLead;
     // a phone, 375 wide, touch
     await page.setViewport({ width: 375, height: 740, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
     await page.reload({ waitUntil: 'domcontentloaded' });

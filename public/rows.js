@@ -48,7 +48,7 @@ export function queueRow(l, now, win, ctx) {
       h('div', { class: 'meta' }, telLink(l.phone), l.competitor_checked_date ? ' · competitor checked ' + fmtDay(l.competitor_checked_date) : h('span', { class: 'err', style: 'font-weight:400' }, ' · no competitor check yet'))),
     h('div', { class: 'when' }, windowMarker(w), h('div', null, timesLine(l.tz, now, w))),
     h('div', { class: 'act' }, callBtn, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => toggleLog(l, li, 'call', ctx) }, 'Log call'),
-      h('button', { class: 'btn ghost sm compact', type: 'button', 'aria-haspopup': 'dialog', 'aria-label': 'Open details for ' + l.business_name, dataset: { openLead: String(l.id) }, onclick: (e) => openPeek(l, new Date(), win, e.currentTarget) }, 'Open')));
+      h('button', { class: 'btn ghost sm compact', type: 'button', 'aria-haspopup': 'dialog', 'aria-label': 'Open details for ' + l.business_name, dataset: { openLead: String(l.id) }, onclick: (e) => openPeek(l, new Date(), win, e.currentTarget, ctx.onLogged) }, 'Open')));
   if (ctx.open.has(l.id)) li.append(inlineLog(l, 'call', ctx));
   return li;
 }

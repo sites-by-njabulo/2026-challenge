@@ -22,7 +22,7 @@ function followupDate(choice, customDate) {
 export function logPanel(lead, opts) {
   opts = opts || {};
   const compact = !!opts.compact;
-  const st = { channel: lastChannel(opts.defaultChannel), followup: 'auto' };
+  const st = { channel: opts.fixedChannel || lastChannel(opts.defaultChannel), followup: 'auto' };
   const root = h('div', { class: 'logpanel' });
   if (lead.opted_out) {
     root.append(h('div', { class: 'banner danger' }, icon('ban'), h('div', null, h('strong', null, 'Opted out. '), 'Logging is switched off on every channel for this lead.')));
@@ -55,7 +55,8 @@ export function logPanel(lead, opts) {
     outcomes.querySelectorAll('button').forEach((b) => b.setAttribute('disabled', ''));
     const prev = { status: lead.status, next_followup: lead.next_followup || null };
     try {
-      const body = { channel: st.channel, outcome, content: content.value, note: note.value };
+      const extra = opts.noteExtra ? String(opts.noteExtra() || '').trim() : '';
+      const body = { channel: st.channel, outcome, content: content.value, note: [extra, note.value].filter(Boolean).join(' · ') };
       if (st.channel === 'email' && mailbox.value) body.mailbox = mailbox.value;
       body.at = when.value ? Lib.zonedToUtc(when.value, myTz()) : new Date().toISOString(); // this browser's clock, same one the screens use
       const fd = followupDate(st.followup, fuDate.value);
@@ -90,7 +91,7 @@ export function logPanel(lead, opts) {
   }
   drawChannels(); drawOutcomes();
 
-  root.append(h('div', { class: 'field' }, h('span', { class: 'label' }, 'Channel'), seg),
+  root.append(opts.fixedChannel ? '' : h('div', { class: 'field' }, h('span', { class: 'label' }, 'Channel'), seg),
     mailboxField,
     h('div', { class: 'field' }, h('span', { class: 'label' }, 'Outcome (tap to save)'), outcomes));
   if (!compact) {

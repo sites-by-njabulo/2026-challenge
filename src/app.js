@@ -20,6 +20,8 @@ const DEFAULTS = {
   call_window_end: 21,
   email_daily_per_mailbox: 5,
   email_checklist: '[]',
+  gatekeeper_script: "WHEN SOMEONE ELSE ANSWERS\n\nAsk: Hi, is the owner in today? (or: who looks after your Google listing?)\n\nIf they ask what it is about: It is about how {business} shows up when people search on Google. It will take the owner 30 seconds.\n\nIf the owner is out: When is the best time to catch them? What is their name?\n\nIf they offer to take a message: Happy to. Could I get the owner's name and the best direct number so it reaches them?\n\nAlways leave with: the owner's name, the best time, a direct number.",
+  objections: "\"Not interested\"\nFair enough. What are you happy with right now? (listen, then) I am not asking you to switch anything, I only want to show you where you show up on Google Maps. Is that worth two minutes?\n\n\"I am busy / on a job\"\nUnderstood, you are on a job. When is a better time, today or tomorrow? I will call you then.\n\n\"Send me an email\"\nHappy to. So it is useful, what is the best address? And quick question first: do most of your jobs come from Google or from referrals?\n\n\"How did you get my number?\"\nFrom your Google Business listing, the number your customers use to reach you.\n\n\"We already have a website / someone does that\"\nGreat, I am not here to replace it. I am looking at where you show up on Google Maps. Who looks after that part?\n\n\"We get enough work from referrals\"\nThat is a good place to be, referrals are the best jobs. Do you ever lose a job because someone searched Google and found someone else first?\n\n\"How much is it?\"\nIt depends on what you need, so I do not want to guess. That is what a short call is for. Can we book 15 minutes?\n\n\"Talk to my partner / I am not the right person\"\nNo problem. Who is the right person, and when is the best time to reach them?",
   call_script:
     'CALL SCRIPT (replace this with yours)\n\nOpening:\n\nHook (needs the verified competitor claim on this lead):\n\nQuestion:\n\nIf they say no:\n\nBooking line:',
 };
@@ -398,7 +400,7 @@ function leadLite(r, now, s, forCall) {
     last_at: r.last_at, last_channel: r.last_channel, last_outcome: r.last_outcome, contact_count: r.contact_count,
     window: w,
     // only the call queue needs these (the Open panel on the Calls page): the website link and the Maps ranking
-    ...(forCall ? { website: r.website || null, rank_info: asObject(r.rank_info) } : {}),
+    ...(forCall ? { website: r.website || null, rank_info: asObject(r.rank_info), notes: r.notes || null } : {}),
   };
 }
 const ACTIVE = "l.opted_out = 0 AND l.status NOT IN ('closed','not_interested')";

@@ -14,6 +14,8 @@ export async function renderSettings(view, ctx) {
   const dayStart = h('input', { class: 'input', id: 's-daystart', type: 'number', inputmode: 'numeric', min: '0', max: '6', step: '1', value: s.day_start_hour == null ? 3 : s.day_start_hour });
   const w0 = num('s-w0', s.call_window_start), w1 = num('s-w1', s.call_window_end);
   const script = h('textarea', { class: 'input', id: 's-script', rows: 12 }, s.call_script);
+  const gate = h('textarea', { class: 'input', id: 's-gate', rows: 10 }, s.gatekeeper_script);
+  const objs = h('textarea', { class: 'input', id: 's-objs', rows: 14 }, s.objections);
 
   async function save(keys, msg) {
     const body = {};
@@ -35,6 +37,10 @@ export async function renderSettings(view, ctx) {
       h('div', null, h('button', { class: 'btn', type: 'button', onclick: () => save({ my_timezone: tz, day_start_hour: dayStart, call_window_start: w0, call_window_end: w1 }, 'Saved') }, 'Save'))),
     sec('Call script', fld('s-script', 'Shown next to every lead', script, 'Keep your hook, the question, and what to say if they say no.'),
       h('div', null, h('button', { class: 'btn', type: 'button', onclick: () => save({ call_script: script }, 'Script saved') }, 'Save script'))),
+    sec('Script for someone else answering', fld('s-gate', 'Shown on the Someone else tab in the Open pop-up', gate, 'Use {business}, {owner}, {city}, {rank}, {competitor1}, {competitor2}, {competitor3}, {reviews} and they fill in from the lead.'),
+      h('div', null, h('button', { class: 'btn', type: 'button', onclick: () => save({ gatekeeper_script: gate }, 'Saved') }, 'Save'))),
+    sec('Objections', fld('s-objs', 'One block per objection, blank line between blocks', objs, 'First line is what they say, the lines under it are what you say.'),
+      h('div', null, h('button', { class: 'btn', type: 'button', onclick: () => save({ objections: objs }, 'Saved') }, 'Save'))),
     sec('Export', h('p', { class: 'hint' }, 'Your data lives in your Supabase database. Export anytime.'),
       h('div', { class: 'actions' }, h('a', { class: 'btn', href: '/api/export/all.zip', download: '' }, icon('download', 18), 'Everything (zip of CSVs)'),
         ...['leads', 'contacts', 'deals', 'opt_outs'].map((n) => h('a', { class: 'btn ghost sm', href: '/api/export/' + n + '.csv', download: '' }, n.replace('_', '-') + '.csv')))),
