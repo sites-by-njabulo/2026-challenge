@@ -130,7 +130,7 @@ export async function api(method, path, body) {
   }
   let data = null;
   try { data = await res.json(); } catch (e) { /* not json */ }
-  if (res.status === 401 && !path.startsWith('/api/login') && !path.startsWith('/api/password')) onUnauthorized();
+  if (res.status === 401 && !/^\/api\/(login|password|client-login|invite)/.test(path)) onUnauthorized();
   if (!res.ok) { const err = new Error((data && data.error) || res.statusText); err.status = res.status; err.data = data; throw err; }
   return data;
 }

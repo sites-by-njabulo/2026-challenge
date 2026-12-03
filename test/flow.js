@@ -34,6 +34,7 @@ async function call(method, url, body, opts) {
   try { json = JSON.parse(buf.toString('utf8')); } catch (e) { /* binary or text */ }
   return { status: res.status, json, buf, headers: res.headers };
 }
+const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function readZip(buf) {
@@ -784,6 +785,275 @@ async function wholeDatabaseText() {
     check('Today still loads fast with 2,000 more leads', r.status === 200 && (Date.now() - t0) < 3000, Date.now() - t0);
     r = await call('POST', '/api/import/commit', { rows: big, defaults: { source: 'google_maps' }, mode: 'skip' });
     check('importing the same file again adds nothing', r.json.added === 0 && r.json.skipped_duplicates === 2000, r.json);
+
+    /* ---------- clients, the client portal and the onboarding form ---------- */
+    {
+      const Form = require('../public/onboarding-form.js');
+      const login = async (path, body, hdr) => {
+        const res = await fetch(BASE + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(hdr || {}) }, body: JSON.stringify(body) });
+        const sc = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
+        const m = sc[0] && /sid=([^;]*)/.exec(sc[0]);
+        return { status: res.status, json: await res.json().catch(() => null), sid: m && m[1] ? 'sid=' + m[1] : '', setCookie: sc[0] || '' };
+      };
+      const as = (sid) => (method, url, body) => call(method, url, body, { noCookie: true, keepCookie: true, headers: sid ? { Cookie: sid } : {} });
+      let own = as(cookie);
+      const anon = as('');
+      const wipeThrottle = () => db.run('DELETE FROM login_attempts');
+
+      // sessions made before the clients update have the column default 'owner', so the owner is not signed out by the deploy
+      await db.run("UPDATE sessions SET role = 'owner', client_id = NULL");
+      check('the owner stays signed in after the clients update (old sessions are owner sessions)', (await own('GET', '/api/leads?limit=1')).status === 200, 1);
+
+      let r = await own('POST', '/api/clients', { name: 'Ana Rivera', business_name: 'Rivera Plumbing', email: 'Ana@Rivera-Plumbing.com', phone: '555 0100', website: 'riveraplumbing.com', package: 'Starter', price: 1000, start_date: '2026-12-07' });
+      const A = r.json;
+      check('owner adds a client and gets a one-time invite token', r.status === 200 && A.client && A.invite_token && A.invite_token.length >= 30 && A.client.status === 'invited' && A.client.invite === 'pending', r.status);
+      let det = (await own('GET', '/api/clients/' + A.client.id)).json;
+      check('the client comes with the default stages', det.stages.map((s) => s.name).join() === 'Onboarding,Design,Build,Review,Launch', 1);
+      check('stages get dates from the start date and the first one is current', det.stages[0].status === 'current' && det.stages[0].start_date === '2026-12-07' && det.stages[0].due_date === '2026-12-10' && det.stages[1].start_date === '2026-12-11', det.stages.slice(0, 2));
+      check('default client to-dos include logo, photos, services, areas, domain, design and final approval', ['logo', 'photos', 'services', 'areas', 'web address', 'Approve the design', 'Approve the final'].every((w) => det.tasks.some((t) => t.assignee === 'client' && t.title.includes(w))) && det.tasks.some((t) => t.assignee === 'owner'), det.tasks.map((t) => t.title));
+      check('the client record never carries a password hash or token hash', !/password_hash|invite_hash/.test(JSON.stringify(det)) && !JSON.stringify([A, det]).includes(sha256(A.invite_token)), 1);
+      r = await own('POST', '/api/clients', { name: 'Dup', business_name: 'Dup Co', email: ' ana@rivera-plumbing.com ' });
+      check('client emails are unique (case and spaces ignored)', r.status === 409, r.status);
+      r = await own('POST', '/api/clients', { name: 'Bad', business_name: 'Bad Co', email: 'not-an-email' });
+      check('a bad email is refused', r.status === 400, r.status);
+      r = await own('POST', '/api/clients', { name: 'Ben Cole', business_name: 'Cole Roofing', email: 'ben@coleroofing.com' });
+      const B = r.json;
+      check('a second client can be added without a start date (no dates on stages)', r.status === 200 && (await own('GET', '/api/clients/' + B.client.id)).json.stages.every((s) => !s.start_date), r.status);
+      const dbText = await wholeDatabaseText();
+      check('the invite token is stored only as a hash', dbText.includes(sha256(A.invite_token)) && !dbText.includes(A.invite_token), 1);
+
+      // invite flow
+      r = await anon('POST', '/api/invite/check', { token: 'x'.repeat(32) });
+      check('a wrong invite token is refused', r.status === 404, r.status);
+      r = await anon('POST', '/api/invite/check', { token: A.invite_token });
+      check('a good invite token shows who it is for', r.status === 200 && r.json.business_name === 'Rivera Plumbing', r.json);
+      r = await login('/api/invite/accept', { token: A.invite_token, password: 'short' });
+      check('a client password under 8 characters is refused', r.status === 400, r.status);
+      const PWA = 'client-pass-' + crypto.randomBytes(4).toString('hex');
+      r = await login('/api/invite/accept', { token: A.invite_token, password: PWA });
+      const sidA = r.sid;
+      check('accepting the invite sets the password and signs the client in (HttpOnly, 14 days)', r.status === 200 && sidA && /HttpOnly/.test(r.setCookie) && /Max-Age=1209600/.test(r.setCookie), r);
+      r = await login('/api/invite/accept', { token: A.invite_token, password: PWA + 'x' });
+      check('an invite link works only once', r.status === 404, r.status);
+      r = await anon('POST', '/api/invite/check', { token: A.invite_token });
+      check('a used invite no longer checks out', r.status === 404, r.status);
+      check('the client password is stored hashed', !(await wholeDatabaseText()).includes(PWA), 1);
+      await db.run('UPDATE clients SET invite_hash = ?, invite_expires = ? WHERE id = ?', sha256('expired-token-expired-token-1234'), new Date(Date.now() - 1000).toISOString(), B.client.id);
+      r = await login('/api/invite/accept', { token: 'expired-token-expired-token-1234', password: 'whatever-1234' });
+      check('an expired invite is refused', r.status === 404, r.status);
+      r = await own('POST', '/api/clients/' + B.client.id + '/invite');
+      const tokB = r.json.invite_token;
+      check('the owner can make a new invite link', r.status === 200 && tokB && r.json.client.invite === 'pending', r.status);
+      const expiry = Date.parse(r.json.invite_expires) - Date.now();
+      check('an invite lasts 7 days', expiry > 6.9 * 86400000 && expiry < 7.1 * 86400000, expiry);
+      const PWB = 'client-pass-' + crypto.randomBytes(4).toString('hex');
+      const accB = await login('/api/invite/accept', { token: tokB, password: PWB });
+      const sidB = accB.sid;
+      check('the second client accepts their own invite', accB.status === 200 && sidB && sidB !== sidA, accB.status);
+
+      const ca = as(sidA), cb = as(sidB);
+      r = await ca('GET', '/api/me');
+      check('/api/me tells the portal this is a client', r.json.authenticated === true && r.json.role === 'client' && r.json.client.business_name === 'Rivera Plumbing', r.json);
+      r = await own('GET', '/api/me');
+      check('/api/me tells the owner they are the owner', r.json.role === 'owner', r.json);
+
+      // ---- separation: a client session on owner routes ----
+      const ownerGets = ['/api/leads', '/api/leads/1', '/api/today', '/api/calls', '/api/followups', '/api/pipeline', '/api/stats', '/api/email', '/api/settings', '/api/facets', '/api/export/leads.csv', '/api/export/all.zip', '/api/zapmail/status', '/api/clients', '/api/clients/' + A.client.id, '/api/clients/' + B.client.id, '/api/calls/history', '/api/outreach/day', '/api/calls/day'];
+      let leaked = [];
+      for (const u of ownerGets) { const x = await ca('GET', u); if (x.status !== 403) leaked.push([u, x.status]); }
+      check('a client session gets 403 on every owner GET route', leaked.length === 0, leaked);
+      leaked = [];
+      const ownerWrites = [['POST', '/api/leads', { business_name: 'X' }], ['PATCH', '/api/leads/1', { notes: 'x' }], ['DELETE', '/api/leads/1'], ['PUT', '/api/settings', { daily_call_target: 1 }], ['POST', '/api/password', { old: PWA, new: 'brand-new-pass-1' }],
+        ['POST', '/api/import/commit', { rows: [] }], ['POST', '/api/demo/clear', { confirm: 'DELETE DEMO' }], ['POST', '/api/clients', { name: 'a', business_name: 'b', email: 'c@d.ef' }], ['PATCH', '/api/clients/' + A.client.id, { notes: 'hi' }],
+        ['DELETE', '/api/clients/' + B.client.id], ['POST', '/api/clients/' + B.client.id + '/invite'], ['POST', '/api/clients/' + A.client.id + '/disable'], ['POST', '/api/clients/' + A.client.id + '/messages', { body: 'x' }],
+        ['POST', '/api/clients/' + A.client.id + '/tasks', { title: 'x' }], ['PATCH', '/api/client-tasks/' + det.tasks[0].id, { done: true }], ['PATCH', '/api/client-stages/' + det.stages[2].id, { status: 'current' }], ['POST', '/api/clients/' + A.client.id + '/form/reopen'], ['PUT', '/api/zapmail/key', { key: 'x' }]];
+      for (const [m, u, b] of ownerWrites) { const x = await ca(m, u, b); if (x.status !== 403) leaked.push([m, u, x.status]); }
+      check('a client session gets 403 on every owner write route', leaked.length === 0, leaked);
+      check('the owner data was not changed by those attempts', (await own('GET', '/api/clients/' + A.client.id)).json.client.notes == null && (await own('GET', '/api/leads?limit=1')).json.total >= 10, 1);
+      // the other way round and with no session
+      leaked = [];
+      for (const [m, u] of [['GET', '/api/portal'], ['POST', '/api/portal/messages'], ['PUT', '/api/portal/form'], ['POST', '/api/portal/form/submit'], ['POST', '/api/portal/read'], ['POST', '/api/portal/links']]) { const x = await own(m, u, m === 'GET' ? undefined : { body: 'x' }); if (x.status !== 403) leaked.push([u, x.status]); }
+      check('the owner session gets 403 on portal routes (those are for clients)', leaked.length === 0, leaked);
+      leaked = [];
+      for (const [m, u] of [['GET', '/api/portal'], ['GET', '/api/clients'], ['GET', '/api/leads'], ['POST', '/api/portal/messages']]) { const x = await anon(m, u, m === 'GET' ? undefined : { body: 'x' }); if (x.status !== 401) leaked.push([u, x.status]); }
+      check('with no session portal and owner routes both give 401', leaked.length === 0, leaked);
+      r = await call('POST', '/api/leads', { business_name: 'Cross site client' }, { noCookie: true, keepCookie: true, headers: { Cookie: sidA, Origin: 'http://evil.example' } });
+      check('cross-site writes with a client cookie are refused', r.status === 403, r.status);
+
+      // ---- what the client sees ----
+      r = await ca('GET', '/api/portal');
+      const PA = r.json;
+      check('the portal shows the client their own project', r.status === 200 && PA.client.business_name === 'Rivera Plumbing' && PA.stages.length === 5 && PA.tasks.length >= 9, r.status);
+      check('the portal never shows price, package, notes, hashes or other clients', !/"price"|"package"|"notes"|password_hash|invite_hash|Cole Roofing|ben@coleroofing/.test(JSON.stringify(PA)), Object.keys(PA.client));
+      const logoTask = PA.tasks.find((t) => t.assignee === 'client' && t.title.includes('logo'));
+      r = await ca('POST', '/api/portal/tasks/' + logoTask.id, { done: true });
+      check('the client can tick one of their own to-dos', r.status === 200 && r.json.tasks.find((t) => t.title.includes('logo')).done === true, r.status);
+      r = await ca('POST', '/api/portal/tasks/' + logoTask.id, { done: false });
+      check('and untick it again', r.status === 200 && r.json.tasks.find((t) => t.title.includes('logo')).done === false, r.status);
+      const ownTask = PA.tasks.find((t) => t.assignee === 'owner');
+      r = await ca('POST', '/api/portal/tasks/' + ownTask.id, { done: true });
+      check('the client cannot tick the owner\'s own to-dos', r.status === 404 && (await own('GET', '/api/clients/' + A.client.id)).json.tasks.find((t) => t.id === ownTask.id).done === false, r.status);
+      const bTasks = (await own('GET', '/api/clients/' + B.client.id)).json.tasks;
+      r = await ca('POST', '/api/portal/tasks/' + bTasks[0].id, { done: true });
+      check('a client cannot tick another client\'s to-do', r.status === 404 && (await own('GET', '/api/clients/' + B.client.id)).json.tasks[0].done === false, r.status);
+      await own('PATCH', '/api/client-tasks/' + ownTask.id, { client_visible: false });
+      check('owner to-dos marked private are hidden from the client', !(await ca('GET', '/api/portal')).json.tasks.some((t) => t.id === ownTask.id), 1);
+
+      // messages
+      r = await ca('POST', '/api/portal/messages', { body: 'Hi, my logo is in Drive' });
+      check('the client can send a message', r.status === 200 && r.json.messages.length === 1, r.status);
+      r = await cb('GET', '/api/portal');
+      check('the other client does not see that message', r.json.messages.length === 0, r.json.messages);
+      det = (await own('GET', '/api/clients/' + A.client.id)).json;
+      check('the owner sees it, unread', det.messages.length === 1 && det.unread === 1, det.unread);
+      check('the clients list shows unread', (await own('GET', '/api/clients')).json.clients.find((c) => c.id === A.client.id).unread === 1, 1);
+      await own('POST', '/api/clients/' + A.client.id + '/read');
+      check('reading marks it read', (await own('GET', '/api/clients/' + A.client.id)).json.unread === 0, 1);
+      r = await own('POST', '/api/clients/' + A.client.id + '/messages', { body: 'Got it, thanks.' });
+      check('the owner can reply', r.status === 200 && r.json.messages.length === 2, r.status);
+      r = await ca('GET', '/api/portal');
+      check('the client sees the reply as unread', r.json.messages[1].unread === true, r.json.messages);
+      await ca('POST', '/api/portal/read');
+      check('and it is read after opening', (await ca('GET', '/api/portal')).json.messages[1].unread === false, 1);
+      r = await ca('POST', '/api/portal/messages', { body: '   ' });
+      check('an empty message is refused', r.status === 400, r.status);
+
+      // links
+      r = await ca('POST', '/api/portal/links', { title: 'Logo', url: 'javascript:alert(1)' });
+      check('a link that is not http(s) is refused', r.status === 400, r.status);
+      r = await ca('POST', '/api/portal/links', { title: 'Logo', url: 'https://drive.google.com/abc' });
+      check('the client can add a link', r.status === 200 && r.json.links.length === 1, r.status);
+      const linkId = r.json.links[0].id;
+      r = await own('POST', '/api/clients/' + A.client.id + '/links', { title: 'Design file', url: 'https://example.com/design', note: 'First draft' });
+      check('the owner can add a link too', r.status === 200 && r.json.links.length === 2, r.status);
+      const ownerLink = r.json.links.find((l) => l.added_by === 'owner');
+      r = await ca('DELETE', '/api/portal/links/' + ownerLink.id);
+      check('a client cannot delete a link the owner added', r.status === 404, r.status);
+      r = await cb('DELETE', '/api/portal/links/' + linkId);
+      check('a client cannot delete another client\'s link', r.status === 404 && (await own('GET', '/api/clients/' + A.client.id)).json.links.length === 2, r.status);
+      r = await ca('DELETE', '/api/portal/links/' + linkId);
+      check('a client can delete their own link', r.status === 200 && r.json.links.length === 1, r.status);
+
+      // owner edits: stages, tasks, updates
+      det = (await own('GET', '/api/clients/' + A.client.id)).json;
+      r = await own('PATCH', '/api/client-stages/' + det.stages[2].id, { status: 'current' });
+      check('moving the project to Build marks Onboarding and Design done', r.json.stages.map((s) => s.status).join() === 'done,done,current,upcoming,upcoming', r.json.stages.map((s) => s.status));
+      r = await own('POST', '/api/client-stages/' + det.stages[4].id + '/move', { dir: 'up' });
+      check('stages can be moved up and down', r.json.stages.map((s) => s.name).join() === 'Onboarding,Design,Build,Launch,Review', r.json.stages.map((s) => s.name));
+      r = await own('POST', '/api/clients/' + A.client.id + '/stages', { name: 'Care plan', description: 'We look after the site.' });
+      check('stages can be added', r.json.stages.length === 6, 1);
+      r = await own('DELETE', '/api/client-stages/' + r.json.stages[5].id);
+      check('and removed', r.json.stages.length === 5, 1);
+      r = await own('PATCH', '/api/clients/' + A.client.id, { working_on: 'Building your Services page' });
+      check('the owner can set what we are working on now', r.json.client.working_on === 'Building your Services page', 1);
+      r = await own('POST', '/api/clients/' + A.client.id + '/updates', { body: 'Your homepage design is ready to look at.' });
+      check('the owner can post an update', r.status === 200 && r.json.updates.length === 1, r.status);
+      r = await own('POST', '/api/clients/' + A.client.id + '/tasks', { title: 'Send your insurance certificate', assignee: 'client', due_date: '2026-12-20' });
+      check('the owner can add a to-do for the client', r.status === 200 && r.json.tasks.some((t) => t.title.includes('insurance') && t.assignee === 'client'), r.status);
+      r = await ca('GET', '/api/portal');
+      check('the client sees the update, the new to-do and what we are working on', r.json.updates.length === 1 && r.json.tasks.some((t) => t.title.includes('insurance')) && r.json.client.working_on === 'Building your Services page' && r.json.stages[2].status === 'current', 1);
+      await own('PATCH', '/api/clients/' + A.client.id, { notes: 'private note', price: 1500, package: 'Growth' });
+      check('private notes, price and package stay out of the portal after being set', !/private note|Growth|1500/.test(JSON.stringify((await ca('GET', '/api/portal')).json)), 1);
+      r = await own('PATCH', '/api/clients/' + A.client.id, { email: 'ben@coleroofing.com' });
+      check('changing a client email to one that is taken is refused', r.status === 409, r.status);
+
+      // ---- client login ----
+      await wipeThrottle();
+      r = await login('/api/client-login', { email: 'ANA@rivera-plumbing.com', password: PWA });
+      check('a client signs in with email and password', r.status === 200 && r.sid, r.status);
+      r = await login('/api/client-login', { email: 'ana@rivera-plumbing.com', password: 'wrong-password' });
+      const wrongPw = r.json.error;
+      r = await login('/api/client-login', { email: 'nobody@nowhere.com', password: 'wrong-password' });
+      check('a wrong password and an unknown email give the same answer', r.status === 401 && r.json.error === wrongPw, r.json);
+      r = await login('/api/login', { password: PWA });
+      check('a client password does not open the owner login', r.status === 401, r.status);
+      r = await login('/api/login', { email: 'ana@rivera-plumbing.com', password: PWA });
+      check('the owner login ignores an email field (still the owner password only)', r.status === 401, r.status);
+      for (let i = 0; i < 6; i++) await login('/api/client-login', { email: 'ana@rivera-plumbing.com', password: 'nope-' + i });
+      r = await login('/api/client-login', { email: 'ana@rivera-plumbing.com', password: PWA });
+      check('client sign in is throttled after repeated wrong tries', r.status === 429, r.status);
+      await wipeThrottle();
+      const fresh = await login('/api/client-login', { email: 'ana@rivera-plumbing.com', password: PWA });
+      r = await as(fresh.sid)('POST', '/api/portal/password', { old: PWA, new: 'x' });
+      check('a client password change needs 8 characters', r.status === 400, r.status);
+      const PWA2 = PWA + '-new';
+      r = await as(fresh.sid)('POST', '/api/portal/password', { old: PWA, new: PWA2 });
+      check('a client can change their own password', r.status === 200, r.status);
+      check('after that the old sessions are signed out', (await ca('GET', '/api/portal')).status === 401, 1);
+      check('and the owner session is not affected by a client changing a password', (await own('GET', '/api/leads?limit=1')).status === 200, 1);
+      const sidA2 = (await login('/api/client-login', { email: 'ana@rivera-plumbing.com', password: PWA2 })).sid;
+      const ca2 = as(sidA2);
+      const PW3 = PW2 + 'x';
+      r = await own('POST', '/api/password', { old: PW2, new: PW3 });
+      check('the owner changing their password does not sign the clients out', r.status === 200 && (await ca2('GET', '/api/portal')).status === 200, r.status);
+      own = as((await login('/api/login', { password: PW3 })).sid);
+      await own('POST', '/api/password', { old: PW3, new: PW2 });
+      cookie = (await login('/api/login', { password: PW2 })).sid;
+      own = as(cookie);
+
+      // ---- the onboarding form ----
+      r = await ca2('GET', '/api/portal');
+      check('a new client starts with an empty draft form', r.json.form.status === 'draft' && Object.keys(r.json.form.answers).length === 0, r.json.form);
+      r = await ca2('PUT', '/api/portal/form', { answers: { business_name: 'Rivera Plumbing', services: ['Water heaters', ' ', 'Drain cleaning'], emergency: 'maybe', show_prices: 'Ranges only', evil_key: 'x', legal_name__alt: 'yes', phone: 123 } });
+      check('a draft saves (unknown questions and wrong shapes are dropped)', r.status === 200 && r.json.form.status === 'draft' && r.json.form.answers.business_name === 'Rivera Plumbing' && r.json.form.answers.services.join() === 'Water heaters,Drain cleaning' && !('emergency' in r.json.form.answers) && !('evil_key' in r.json.form.answers) && r.json.form.answers.legal_name__alt === 'yes' && !('phone' in r.json.form.answers), r.json);
+      r = await ca2('GET', '/api/portal');
+      check('the draft reloads', r.json.form.answers.business_name === 'Rivera Plumbing' && r.json.form.answers.show_prices === 'Ranges only', r.json.form);
+      r = await ca2('POST', '/api/portal/form/submit', {});
+      check('submitting without the required answers is refused and says which', r.status === 400 && r.json.missing && r.json.missing.some((m) => m.id === 'owner_name') && !r.json.missing.some((m) => m.id === 'business_name'), r.json);
+      check('the form is still a draft after the refused submit', (await ca2('GET', '/api/portal')).json.form.status === 'draft', 1);
+      const full = { business_name: 'Rivera Plumbing', owner_name: 'Ana Rivera', phone: '555 0100', email: 'ana@rivera-plumbing.com', services: ['Water heaters', 'Drain cleaning'], main_city: 'Boise', other_cities: ['Meridian', 'Nampa'], why_choose: ['On time', 'Fair prices'], liked_sites: ['example.com', 'https://another.example/page'], owned: ['Family owned'], emergency: 'yes', has_logo: 'Yes, I have one', colours__alt: 'yes' };
+      r = await ca2('POST', '/api/portal/form/submit', { answers: full });
+      check('submit with the required answers works', r.status === 200 && r.json.form.status === 'submitted' && r.json.form.submitted_at, r.json);
+      r = await ca2('PUT', '/api/portal/form', { answers: { business_name: 'Changed' } });
+      check('a submitted form is locked for the client', r.status === 409 && (await ca2('GET', '/api/portal')).json.form.answers.business_name === 'Rivera Plumbing', r.status);
+      r = await ca2('POST', '/api/portal/form/submit', { answers: { business_name: 'Changed' } });
+      check('and cannot be changed through submit either', r.status === 409 && (await ca2('GET', '/api/portal')).json.form.answers.business_name === 'Rivera Plumbing', r.status);
+      check('submitting the form ticks the first client to-do', (await ca2('GET', '/api/portal')).json.tasks.find((t) => t.title === 'Answer the business questions').done === true, 1);
+      // the other client has their own form
+      r = await cb('GET', '/api/portal');
+      check('the other client does not see these answers (own empty draft)', r.json.form.status === 'draft' && Object.keys(r.json.form.answers).length === 0 && !JSON.stringify(r.json).includes('Rivera'), r.json.form);
+      r = await cb('PUT', '/api/portal/form', { answers: { business_name: 'Cole Roofing', owner_name: 'Ben' } });
+      check('the other client saves their own draft without touching the first', r.status === 200 && (await ca2('GET', '/api/portal')).json.form.answers.business_name === 'Rivera Plumbing', r.status);
+      const sneak = await cb('PUT', '/api/portal/form?client_id=' + A.client.id, { client_id: A.client.id, answers: { business_name: 'Hacked' } });
+      check('a client id sent in the request is ignored: the form always belongs to the session', sneak.status === 200 && (await ca2('GET', '/api/portal')).json.form.answers.business_name === 'Rivera Plumbing' && (await db.get('SELECT answers FROM client_forms WHERE client_id = ?', B.client.id)).answers.includes('Hacked'), 1);
+      check('there is no portal route that takes another client id, and the owner routes are closed to clients', (await cb('GET', '/api/portal/form/' + A.client.id)).status === 404 && (await cb('GET', '/api/clients/' + A.client.id)).status === 403, 1);
+      // owner side
+      det = (await own('GET', '/api/clients/' + A.client.id)).json;
+      check('the owner reads the submitted answers', det.form.status === 'submitted' && det.form.answers.owned.join() === 'Family owned' && det.form.answers.other_cities.length === 2, det.form);
+      check('the clients list shows who submitted the form', (await own('GET', '/api/clients')).json.clients.map((c) => c.business_name + ':' + c.form_status).sort().join() === 'Cole Roofing:draft,Rivera Plumbing:submitted', 1);
+      const txt = Form.toText(det.form.answers, 'Rivera Plumbing');
+      check('the answers turn into copyable text', txt.includes('Business name, the way customers know it: Rivera Plumbing') && txt.includes('  Meridian') && txt.includes('(no answer)') && txt.includes('Pick for me'), txt.slice(0, 200));
+      r = await own('POST', '/api/clients/' + A.client.id + '/form/reopen');
+      check('the owner can reopen the form (answers kept)', r.status === 200 && r.json.form.status === 'draft' && Object.keys(r.json.form.answers).length > 5, r.json);
+      r = await ca2('PUT', '/api/portal/form', { answers: { ...full, business_name: 'Rivera Plumbing LLC' } });
+      check('after reopening the client can edit again', r.status === 200 && r.json.form.answers.business_name === 'Rivera Plumbing LLC', r.status);
+      r = await ca2('POST', '/api/portal/form/submit', {});
+      check('and submit again', r.status === 200 && r.json.form.status === 'submitted', r.status);
+      check('the form text has no dashes and never says cost', (() => { const all = JSON.stringify(Form.SECTIONS); return !/[–—]/.test(all) && !/\bcost/i.test(all); })(), 1);
+      check('the form has 9 sections and only the bare minimum is required', Form.SECTIONS.length === 9 && Form.ALL.filter((q) => q.required).map((q) => q.id).join() === 'business_name,owner_name,phone,email,services,main_city', Form.ALL.filter((q) => q.required).map((q) => q.id));
+
+      // ---- disabling, deleting ----
+      r = await own('POST', '/api/clients/' + A.client.id + '/disable');
+      check('the owner can turn a client\'s access off', r.status === 200 && r.json.client.status === 'disabled', r.status);
+      check('their session stops working at once', (await ca2('GET', '/api/portal')).status === 401, 1);
+      r = await login('/api/client-login', { email: 'ana@rivera-plumbing.com', password: PWA2 });
+      check('they cannot sign in while it is off', r.status === 403 && !r.sid, r.status);
+      r = await own('POST', '/api/clients/' + A.client.id + '/invite');
+      check('no invite can be made while access is off', r.status === 409, r.status);
+      r = await own('POST', '/api/clients/' + A.client.id + '/enable');
+      check('turning access back on makes the client active again', r.json.client.status === 'active', r.json.client);
+      check('their password works again', (await login('/api/client-login', { email: 'ana@rivera-plumbing.com', password: PWA2 })).status === 200, 1);
+      r = await own('POST', '/api/clients/' + A.client.id + '/invite');
+      const t2 = r.json.invite_token;
+      const PWA3 = PWA2 + '-reset';
+      r = await login('/api/invite/accept', { token: t2, password: PWA3 });
+      check('a new invite link lets an existing client set a new password', r.status === 200 && (await login('/api/client-login', { email: 'ana@rivera-plumbing.com', password: PWA2 })).status === 401, r.status);
+      r = await own('DELETE', '/api/clients/' + B.client.id);
+      check('the owner can delete a client and everything of theirs goes too', r.status === 200 && (await db.get('SELECT COUNT(*) AS n FROM client_tasks WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM client_forms WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM sessions WHERE client_id = ?', B.client.id)).n === 0, r.status);
+      check('a deleted client\'s session is dead', (await cb('GET', '/api/portal')).status === 401, 1);
+      check('the new tables all have Row Level Security on', (await db.all("SELECT relname FROM pg_class WHERE relkind = 'r' AND relname LIKE 'client%' AND relrowsecurity")).length === 7, 1);
+      await wipeThrottle();
+    }
 
     /* ---------- login lockout (last, it blocks this machine for 10 minutes) ---------- */
     let last = 0;

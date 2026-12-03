@@ -1017,24 +1017,39 @@ function verifyPassword(pw, stored) {
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 const isHttps = (req) => !!process.env.VERCEL || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' || !!(req.socket && req.socket.encrypted);
 const cookieFlags = (req) => 'HttpOnly; SameSite=Strict; Path=/' + (isHttps(req) ? '; Secure' : '');
-async function newSession(req, res) {
+/* A session belongs to the owner (role 'owner', client_id null) or to one client (role 'client', client_id set). Sessions made before
+   clients existed got role 'owner' from the column default, so the owner stays signed in after the deploy. */
+async function newSession(req, res, who) {
+  const role = who && who.role === 'client' ? 'client' : 'owner';
+  const days = role === 'client' ? 14 : 30;
   const token = crypto.randomBytes(32).toString('hex');
   const t = Date.now();
-  await db.run('INSERT INTO sessions(token_hash, created_at, expires_at) VALUES(?,?,?)', sha(token), new Date(t).toISOString(), new Date(t + 30 * 86400000).toISOString());
+  await db.run('INSERT INTO sessions(token_hash, created_at, expires_at, role, client_id) VALUES(?,?,?,?,?)', sha(token), new Date(t).toISOString(), new Date(t + days * 86400000).toISOString(), role, role === 'client' ? who.client_id : null);
   await db.run('DELETE FROM sessions WHERE expires_at < ?', new Date(t).toISOString());
-  res.setHeader('Set-Cookie', `sid=${token}; ${cookieFlags(req)}; Max-Age=${30 * 86400}`);
+  res.setHeader('Set-Cookie', `sid=${token}; ${cookieFlags(req)}; Max-Age=${days * 86400}`);
 }
 function cookies(req) {
   const o = {};
   for (const part of String(req.headers.cookie || '').split(';')) { const i = part.indexOf('='); if (i > 0) o[part.slice(0, i).trim()] = part.slice(i + 1).trim(); }
   return o;
 }
-async function authed(req) {
+/* Who is this request? null, { role: 'owner' } or { role: 'client', client_id }. A client session only counts while that client is active. */
+async function getSession(req) {
+  if (req._session !== undefined) return req._session;
   const t = cookies(req).sid;
-  if (!t) return false;
-  const r = await db.get('SELECT expires_at FROM sessions WHERE token_hash = ?', sha(t));
-  return !!r && r.expires_at > nowIso();
+  let out = null;
+  if (t) {
+    const r = await db.get('SELECT s.expires_at, s.role, s.client_id, c.status AS client_status FROM sessions s LEFT JOIN clients c ON c.id = s.client_id WHERE s.token_hash = ?', sha(t));
+    if (r && r.expires_at > nowIso()) {
+      if (r.role === 'owner' && r.client_id == null) out = { role: 'owner' };
+      else if (r.role === 'client' && r.client_id != null && r.client_status === 'active') out = { role: 'client', client_id: Number(r.client_id) };
+    }
+  }
+  req._session = out;
+  return out;
 }
+/* true only for the owner. A client session is NOT "authed" for any owner route. */
+async function authed(req) { const s = await getSession(req); return !!s && s.role === 'owner'; }
 /* The client address. Behind Vercel the first x-forwarded-for entry is the real visitor. Elsewhere it can be faked, so it is only trusted on Vercel. */
 function clientIp(req) {
   if (process.env.VERCEL || process.env.TRUST_PROXY === '1') {
@@ -1045,9 +1060,9 @@ function clientIp(req) {
 }
 /* Failed tries are kept in the database (not in memory), so the lock holds across serverless instances. */
 const LOCK_WINDOW_MS = 10 * 60000, LOCK_AFTER = 6;
-async function throttled(key) {
+async function throttled(key, limit) {
   const r = await db.get('SELECT COUNT(*) AS n FROM login_attempts WHERE ip = ? AND at_ms > ?', key, Date.now() - LOCK_WINDOW_MS);
-  return r.n >= LOCK_AFTER;
+  return r.n >= (limit || LOCK_AFTER);
 }
 async function noteFailure(key) {
   await db.run('INSERT INTO login_attempts(ip, at_ms) VALUES(?, ?)', key, Date.now());
@@ -1074,12 +1089,17 @@ function readBody(req) {
   });
 }
 const routes = [];
-const route = (method, pattern, handler, opts) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), handler, open: !!(opts && opts.open) });
+const route = (method, pattern, handler, opts) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), handler, open: !!(opts && opts.open), portal: !!(opts && opts.portal) });
 
 const nowFrom = (q) => (q.now && !isNaN(new Date(q.now)) ? new Date(q.now) : new Date());
 
 /* auth routes */
-route('GET', '/api/me', async (c) => ({ setup_needed: !(await rawSetting('password_hash')), setup_needs_code: true, authenticated: await authed(c.req) }), { open: true });
+route('GET', '/api/me', async (c) => {
+  const s = await getSession(c.req);
+  const out = { setup_needed: !(await rawSetting('password_hash')), setup_needs_code: true, authenticated: !!s, role: s ? s.role : null };
+  if (s && s.role === 'client') { const cl = await db.get('SELECT name, business_name FROM clients WHERE id = ?', s.client_id); out.client = cl ? { name: cl.name, business_name: cl.business_name } : null; }
+  return out;
+}, { open: true });
 route('POST', '/api/setup', async (c) => {
   if (await rawSetting('password_hash')) throw new HttpError(409, 'A password is already set.');
   const expected = process.env.SETUP_TOKEN || '';
@@ -1116,7 +1136,7 @@ route('POST', '/api/password', async (c) => {
   const pw = String(c.body.new || '');
   if (pw.length < 8) throw bad('Use at least 8 characters.');
   await setSetting('password_hash', hashPassword(pw));
-  await db.run('DELETE FROM sessions');
+  await db.run("DELETE FROM sessions WHERE role = 'owner'"); // client sessions are not the owner's business here
   await newSession(c.req, c.res);
   return { ok: true };
 });
@@ -1287,6 +1307,9 @@ route('GET', '/api/health', async (c) => {
   return { ok: true, time: nowIso() };
 }, { open: true });
 
+/* ---------------- clients and the client portal ---------------- */
+require('./clients').register({ route, db, HttpError, bad, clean, isDate, nowIso, hashPassword, verifyPassword, sha, newSession, cookieFlags, clientIp, throttled, noteFailure, safeEqual });
+
 /* ---------------- request handler ---------------- */
 async function handleApi(req, res, url) {
   const q = Object.fromEntries(url.searchParams);
@@ -1294,13 +1317,18 @@ async function handleApi(req, res, url) {
     if (r.method !== req.method) continue;
     const m = r.re.exec(url.pathname);
     if (!m) continue;
-    if (!r.open && !(await authed(req))) return send(res, 401, { error: 'Not signed in' });
+    // three kinds of route: open (anyone), portal (client sessions only), everything else (the owner only)
+    const session = r.open ? null : await getSession(req);
+    if (!r.open) {
+      if (!session) return send(res, 401, { error: 'Not signed in' });
+      if (session.role !== (r.portal ? 'client' : 'owner')) return send(res, 403, { error: 'Not allowed' });
+    }
     if (req.method !== 'GET') {
       const origin = req.headers.origin;
       if (origin) { let host = ''; try { host = new URL(origin).host; } catch (e) { /* ignore */ } if (host !== req.headers.host) return send(res, 403, { error: 'Bad origin' }); }
     }
     const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readBody(req);
-    const out = await r.handler({ req, res, params: { ...(m.groups || {}) }, query: q, body }, req, res);
+    const out = await r.handler({ req, res, params: { ...(m.groups || {}) }, query: q, body, session }, req, res);
     if (out === null) return undefined;
     return send(res, 200, out === undefined ? { ok: true } : out);
   }

@@ -1,0 +1,203 @@
+'use strict';
+/* Browser test for the Clients page, the invite link, the client portal and the onboarding form (Edge via puppeteer-core).
+   Runs the app in this process on PGlite. Run: node --no-warnings test/clients-ui.js */
+const fs = require('node:fs');
+const path = require('node:path');
+const puppeteer = require('C:/Users/Admin1/webdesign-landing/My websites/My Projects/Projects/AI Video Editor/tools/node_modules/puppeteer-core');
+
+const SHOTS = path.join(__dirname, 'shots');
+fs.mkdirSync(SHOTS, { recursive: true });
+const PORT = 4395, BASE = 'http://127.0.0.1:' + PORT;
+const PW = 'ui-owner-' + Math.random().toString(36).slice(2, 10);
+const CPW = 'ui-client-' + Math.random().toString(36).slice(2, 10);
+const SETUP_TOKEN = 'setup-' + Math.random().toString(36).slice(2, 12);
+delete process.env.DATABASE_URL;
+Object.assign(process.env, { TEST_PGLITE: '1', APP_SECRET: 'ui-test-app-secret-' + Math.random().toString(36).slice(2, 14), SETUP_TOKEN, CRON_SECRET: 'ui-test-cron-secret-1234' });
+const { createServer, app } = require('../dev-server.js');
+const db = app.db;
+const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const results = [];
+const check = (name, cond, extra) => { results.push({ name, ok: !!cond }); console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  <-- ' + JSON.stringify(extra))); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  await app.init();
+  const srv = createServer();
+  await new Promise((resolve) => srv.listen(PORT, '127.0.0.1', resolve));
+  const browser = await puppeteer.launch({ executablePath: EDGE, headless: 'new', args: ['--no-sandbox'] });
+  const errors = [];
+  const watch = (p) => {
+    p.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+    p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push('console: ' + m.text()); });
+  };
+  try {
+    /* ---------- owner: set password through the screen ---------- */
+    const page = await browser.newPage();
+    watch(page);
+    await page.setViewport({ width: 1366, height: 900 });
+    await page.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#pw');
+    await page.type('#pw', PW); await page.type('#setup-code', SETUP_TOKEN); await page.keyboard.press('Enter');
+    await page.waitForSelector('#app');
+    check('the owner has a Log out button on the desktop rail', await page.evaluate(() => !!document.querySelector('#logout-rail') && /Log out/.test(document.querySelector('#logout-rail').textContent)), 1);
+    await page.setViewport({ width: 390, height: 800 });
+    check('and on the phone top bar, visible', await page.evaluate(() => { const b = document.querySelector('#logout-top'); const r = b.getBoundingClientRect(); return r.width > 0 && r.right <= window.innerWidth && /Log out/.test(b.textContent); }), 1);
+    await page.setViewport({ width: 1366, height: 900 });
+
+    /* ---------- owner: Clients page, add a client ---------- */
+    await page.goto(BASE + '/#/clients');
+    await page.waitForSelector('#add-client');
+    check('the Clients page opens with an empty message', await page.evaluate(() => /No clients yet/.test(document.body.textContent) && document.title.startsWith('Clients')), 1);
+    await page.click('#add-client');
+    await page.waitForSelector('dialog[open] #nc-name');
+    await page.type('#nc-name', 'Ana Rivera'); await page.type('#nc-business_name', 'Rivera Plumbing'); await page.type('#nc-email', 'ana@rivera-plumbing.com');
+    await page.type('#nc-price', '1000'); await page.$eval('#nc-start_date', (e) => { e.value = '2026-12-07'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await page.click('dialog[open] button[type=submit]');
+    await page.waitForSelector('dialog[open] input[aria-label="Invite link"]');
+    const link = await page.$eval('input[aria-label="Invite link"]', (e) => e.value);
+    check('adding a client shows a one-time invite link', /^http:\/\/127\.0\.0\.1:4395\/#\/invite\/[\w-]{30,}$/.test(link), link);
+    await page.screenshot({ path: path.join(SHOTS, 'c1-invite-dialog.png') });
+    await page.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent.trim() === 'Done').click());
+    await page.waitForFunction(() => location.hash.startsWith('#/client/'));
+    await page.waitForSelector('#new-invite');
+    check('the owner lands on the new client\'s page, with stages and the form status', await page.evaluate(() => document.querySelectorAll('.stage-row').length === 5 && /Form not started/.test(document.body.textContent) && /Rivera Plumbing/.test(document.querySelector('h1').textContent)), 1);
+    await page.screenshot({ path: path.join(SHOTS, 'c2-owner-client-page.png'), fullPage: true });
+
+    /* ---------- client: opens the invite link in a separate browser profile ---------- */
+    const ctx2 = await browser.createBrowserContext();
+    const cp = await ctx2.newPage();
+    watch(cp);
+    await cp.setViewport({ width: 390, height: 800 });
+    await cp.goto(link, { waitUntil: 'domcontentloaded' });
+    await cp.waitForSelector('#pw');
+    check('the invite page greets the client by first name and asks for a password', await cp.evaluate(() => /Welcome, Ana/.test(document.body.textContent) && /Rivera Plumbing/.test(document.body.textContent)), await cp.evaluate(() => document.body.textContent));
+    await cp.type('#pw', 'short'); await cp.keyboard.press('Enter');
+    await sleep(400);
+    check('a password under 8 characters is refused', await cp.evaluate(() => document.querySelector('#pw') !== null && /8 or more|at least 8/i.test(document.body.textContent)), 1);
+    await cp.$eval('#pw', (e) => { e.value = ''; });
+    await cp.type('#pw', CPW); await cp.keyboard.press('Enter');
+    await cp.waitForSelector('.form-wrap');
+    const welcome = await cp.evaluate(() => document.querySelector('.welcome') && document.querySelector('.welcome').textContent);
+    check('after choosing a password the client lands on the welcome screen with the form first', /Welcome, Ana\./.test(welcome) && /about 15 minutes/.test(welcome) && /answers save as you go/.test(welcome), welcome);
+    check('the form shows section 1 of 9, a progress bar and the password warning', await cp.evaluate(() => /Section 1 of 9/.test(document.body.textContent) && !!document.querySelector('.bar [style*="width"]') && /Do not type passwords here/.test(document.querySelector('.pw-note').textContent)), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'c3-form-phone.png') });
+    check('the invite link is gone from the address bar', await cp.evaluate(() => !location.hash.includes('invite')), await cp.evaluate(() => location.href));
+    check('the link no longer works a second time', await (async () => { const p3 = await ctx2.newPage(); await p3.goto('about:blank'); const r = await cp.evaluate(async (t) => (await fetch('/api/invite/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) })).status, link.split('/invite/')[1]); await p3.close(); return r === 404; })(), 1);
+
+    // fill section 1, autosave, reload
+    await cp.type('#q-business_name', 'Rivera Plumbing');
+    await cp.type('#q-owner_name', 'Ana Rivera');
+    await cp.type('#q-phone', '555 0100');
+    await cp.type('#q-email', 'ana@rivera-plumbing.com');
+    await cp.waitForFunction(() => /Saved/.test(document.querySelector('.savestate').textContent), { timeout: 6000 });
+    check('answers autosave without pressing anything', true, 1);
+    await cp.reload({ waitUntil: 'domcontentloaded' });
+    await cp.waitForSelector('.form-wrap, #form-banner');
+    // after reload the client has answers, so the project page with the banner comes first
+    check('after a reload the draft is kept and the project page shows a Continue button', await cp.evaluate(() => /Continue the questions/.test(document.body.textContent)), await cp.evaluate(() => document.body.textContent.slice(0, 300)));
+    await cp.screenshot({ path: path.join(SHOTS, 'c4-portal-before-form.png'), fullPage: true });
+    await cp.click('#start-form');
+    await cp.waitForSelector('#q-business_name');
+    check('the saved answer is back in the field', await cp.$eval('#q-business_name', (e) => e.value) === 'Rivera Plumbing', 1);
+    // go to the end quickly through Next; section 2 needs the services list
+    const next = async () => { await cp.evaluate(() => [...document.querySelectorAll('.form-nav .btn')].find((b) => /Next/.test(b.textContent)).click()); await sleep(150); };
+    await next();
+    check('Next goes to section 2 of 9', await cp.evaluate(() => /Section 2 of 9/.test(document.body.textContent)), 1);
+    await cp.type('input[aria-label="List your services 1"]', 'Water heaters');
+    await cp.keyboard.press('Enter');
+    await cp.keyboard.type('Drain cleaning');
+    check('Enter in a list adds the next line', await cp.evaluate(() => document.querySelectorAll('input[aria-label^="List your services"]').length >= 2), 1);
+    await cp.evaluate(() => [...document.querySelectorAll('.q-chips button')].find((b) => b.textContent === 'Ranges only').click());
+    check('a choice chip can be tapped and shows as pressed', await cp.evaluate(() => [...document.querySelectorAll('.q-chips button')].find((b) => b.textContent === 'Ranges only').getAttribute('aria-pressed') === 'true'), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'c5-form-section2.png'), fullPage: true });
+    await next(); // 3
+    await cp.type('#q-main_city', 'Boise');
+    // try to send early: go to the last section by tapping the last dot
+    await cp.evaluate(() => document.querySelectorAll('.form-dots button')[8].click());
+    await sleep(200);
+    await cp.evaluate(() => [...document.querySelectorAll('.form-nav .btn')].find((b) => /Send my answers/.test(b.textContent)).click());
+    await sleep(300);
+    check('sending is allowed now: every required answer is filled', await cp.evaluate(() => !!document.querySelector('dialog[open]')), await cp.evaluate(() => document.body.textContent.slice(-400)));
+    await cp.screenshot({ path: path.join(SHOTS, 'c6-confirm-send.png') });
+    await cp.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find((b) => /Send my answers/.test(b.textContent)).click());
+    await cp.waitForSelector('#thanks');
+    check('after sending: Thank you and what happens next, with the timeline on the page', await cp.evaluate(() => /Thank you\. Here is what happens next/.test(document.querySelector('#thanks').textContent) && !!document.querySelector('#timeline') && !document.querySelector('#form-banner')), 1);
+    check('the client sees stage, to-dos, timeline, updates, messages and links', await cp.evaluate(() => ['status-card', 'todo', 'timeline', 'updates', 'messages', 'links'].every((id) => !!document.getElementById(id))), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'c7-portal-home-phone.png'), fullPage: true });
+    check('no sideways scroll on the portal at 390 wide', await cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), await cp.evaluate(() => document.documentElement.scrollWidth));
+    await cp.setViewport({ width: 360, height: 760 });
+    check('and none at 360 wide', await cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), await cp.evaluate(() => document.documentElement.scrollWidth));
+    check('the portal tap targets are at least 44 px', await cp.evaluate(() => [...document.querySelectorAll('.portal button.btn:not(.sm), .portal .todo-tick, .portal input.input, .portal textarea')].every((e) => e.getBoundingClientRect().height >= 43.5)), 1);
+    // tick a to-do
+    await cp.evaluate(() => document.querySelector('.todo-tick[aria-checked="false"]').click());
+    await sleep(500);
+    check('tapping a to-do ticks it and it is saved', (await db.get("SELECT COUNT(*) AS n FROM client_tasks WHERE assignee = 'client' AND done = 1")).n >= 2, 1);
+    // message
+    await cp.type('#p-msg', 'Hello, logo is in my Drive.');
+    await cp.click('#p-send');
+    await sleep(500);
+    check('the client can send a message from the page', (await db.get("SELECT COUNT(*) AS n FROM client_messages WHERE from_role = 'client'")).n === 1 && await cp.evaluate(() => /logo is in my Drive/.test(document.querySelector('.thread').textContent)), 1);
+    // separation in the browser
+    await cp.goto(BASE + '/#/clients', { waitUntil: 'domcontentloaded' });
+    await cp.waitForSelector('.portal');
+    check('a client who types the owner address still only gets the portal', await cp.evaluate(() => !document.querySelector('.nav') && !document.querySelector('.rail') && !!document.querySelector('.portal')), 1);
+    check('and the server refuses the owner data to that browser', await cp.evaluate(async () => (await Promise.all(['/api/leads', '/api/clients', '/api/today', '/api/settings'].map((u) => fetch(u).then((r) => r.status)))).every((s) => s === 403)), 1);
+    check('the client page has no dashes in what it says', await cp.evaluate(() => !/[\u2013\u2014]/.test(document.body.innerText)), 1);
+    check('and never says "cost"', await cp.evaluate(() => !/\bcost/i.test(document.body.innerText)), 1);
+
+    /* ---------- owner sees the answers, the unread message, the badge ---------- */
+    await page.goto(BASE + '/#/clients');
+    await page.waitForSelector('.client-row');
+    check('the Clients list shows Form submitted, the new message and the stage', await page.evaluate(() => { const t = document.querySelector('.client-row').textContent; return /Form submitted/.test(t) && /1 new message/.test(t) && /Onboarding/.test(t); }), await page.evaluate(() => document.querySelector('.client-row').textContent));
+    await page.screenshot({ path: path.join(SHOTS, 'c8-clients-list.png') });
+    await page.click('.client-row a');
+    await page.waitForSelector('#copy-answers');
+    await page.evaluate(() => document.querySelector('details.fold summary').click());
+    await sleep(200);
+    check('the owner reads the answers in a clean read-only layout', await page.evaluate(() => { const a = document.querySelector('.answers'); return !!a && /Rivera Plumbing/.test(a.textContent) && /Water heaters/.test(a.textContent) && /Boise/.test(a.textContent) && !a.querySelector('input,textarea'); }), 1);
+    await page.screenshot({ path: path.join(SHOTS, 'c9-owner-answers.png'), fullPage: true });
+    check('there is a Copy all answers button and a reopen button', await page.evaluate(() => !!document.querySelector('#copy-answers') && [...document.querySelectorAll('button')].some((b) => /Let the client edit again/.test(b.textContent))), 1);
+    check('the owner sees the client message', await page.evaluate(() => /logo is in my Drive/.test(document.querySelector('.thread').textContent)), 1);
+    for (const w of [390, 360]) {
+      await page.setViewport({ width: w, height: 800 });
+      await sleep(150);
+      check('the owner client page does not scroll sideways at ' + w, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), await page.evaluate(() => document.documentElement.scrollWidth));
+    }
+    await page.goto(BASE + '/#/clients');
+    await page.waitForSelector('.client-row');
+    check('the Clients list does not scroll sideways at 360 wide', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 1);
+    await page.screenshot({ path: path.join(SHOTS, 'c10-clients-list-phone.png') });
+    await page.setViewport({ width: 1366, height: 900 });
+
+    /* ---------- login screen serves both, log out works for both ---------- */
+    await cp.evaluate(() => document.querySelector('#portal-logout').click());
+    await cp.waitForSelector('#login-email');
+    check('the client can log out and sees the sign in screen', await cp.evaluate(() => !!document.querySelector('#login-email') && !!document.querySelector('#pw')), 1);
+    await cp.type('#login-email', 'ana@rivera-plumbing.com'); await cp.type('#pw', 'wrong-password-1'); await cp.keyboard.press('Enter');
+    await cp.waitForFunction(() => /not right/.test(document.querySelector('.err').textContent), { timeout: 5000 });
+    check('a wrong client password shows a plain message and stays on the screen', await cp.evaluate(() => !!document.querySelector('#login-email')), 1);
+    await cp.$eval('#pw', (e) => { e.value = ''; });
+    await cp.type('#pw', CPW); await cp.keyboard.press('Enter');
+    await cp.waitForSelector('.portal');
+    check('the client signs back in with email and password', true, 1);
+    await page.evaluate(() => document.querySelector('#logout-rail').click());
+    await page.waitForSelector('#login-email');
+    check('the owner can log out too, and is shown the same sign in screen', await page.evaluate(() => !!document.querySelector('#login-email')), 1);
+    await page.type('#pw', PW); await page.keyboard.press('Enter');
+    await page.waitForSelector('#app');
+    check('the owner signs back in with only the password', await page.evaluate(() => !!document.querySelector('.nav a[data-nav="clients"]')), 1);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#app');
+    check('and stays signed in after a reload', true, 1);
+    check('no script errors during the whole run', errors.length === 0, errors);
+  } catch (e) {
+    check('clients UI run crashed', false, e.stack);
+  } finally {
+    await browser.close();
+    srv.close();
+    try { await db.close(); } catch (e) { /* ignore */ }
+    const bad = results.filter((x) => !x.ok);
+    console.log(`\n${results.length - bad.length} passed, ${bad.length} failed. Screenshots in ${SHOTS}`);
+    process.exit(bad.length ? 1 : 0);
+  }
+})();

@@ -16,6 +16,19 @@ To put it online, follow [DEPLOY.md](DEPLOY.md). The local tracker in the `Lead 
 - `seed.js` demo data. `scripts/` Google Maps import, Zapmail snapshot file import, and `migrate-from-local.js` (copies the old local tracker into the cloud one).
 - `test/` three test suites, see below.
 
+## Clients and the client portal
+
+The **Clients** page (owner only) is a small CRM. Press **Add client** (name, business name, email, optional phone, website, package, price, start date). The tracker creates the default project (stages Onboarding, Design, Build, Review, Launch with dates from the start date, a client to-do list, our own to-dos, an empty business questions form) and shows a **one-time invite link** (`https://your-address/#/invite/<token>`) with a Copy button. You send it yourself. The client opens it, chooses a password (8+ characters) and lands in their portal, which starts with the business questions form.
+
+- **Two kinds of user, one login screen.** The owner signs in with the password only (leave the email empty). A client signs in with email and password. Both have a **Log out** button.
+- **Separation is enforced on the server.** Sessions carry a role. Every route is one of three kinds: open (login, invite), `portal` (`/api/portal/*`, client sessions only, and every query uses the client id from the session, never from the request), or owner (everything else, owner sessions only). A client session gets 403 on every owner route, an owner session gets 403 on portal routes, no session gets 401. Sessions made before this update count as owner sessions, so nobody is signed out by the deploy.
+- **Secrets.** Client passwords use the same scrypt hash as the owner's. Invite tokens are random (24 bytes), stored only as a sha256, last 7 days, work once, and are shown only in the response that creates them. Hashes and tokens are never returned by any route. Client sign in is throttled per address and per email.
+- **Portal** (`public/portal.js`): where the project is, what we are working on now, the next thing the client must do, their to-do list (tap to tick), the timeline, our to-dos, updates, a messages thread, links, the form, password change. No prices or notes are ever sent to the client.
+- **Owner client page** (`public/clients.js`): edit stages (make current, mark done, move, edit dates), to-dos for either side, post updates, reply to messages, links, the submitted answers with **Copy all answers as text**, **Let the client edit again**, new invite link, turn access off, delete.
+- **Business questions form.** All questions live in ONE file, `public/onboarding-form.js` (sections, wording, hints, which are required, options). The portal form, the owner's read-only view, the copy-as-text and the server checks all read it, so changing a question means editing that file only. Answers are saved as JSON, one row per client in `client_forms` (draft or submitted), the draft autosaves, submitting locks it for the client, the owner can reopen it. There are no uploads: link fields take URLs only, and the form tells people never to type passwords.
+- **Database.** New tables `clients`, `client_stages`, `client_tasks`, `client_updates`, `client_messages`, `client_links`, `client_forms`, all with Row Level Security on; `sessions` gets `role` and `client_id`. `src/schema.js` adds them on the first request after a deploy, nothing to run by hand.
+- Tests: the API part is in `test/flow.js`, the browser part in `test/clients-ui.js` (`npm run test:clients-ui`).
+
 ## Settings (environment variables)
 
 | Name | Needed | What it does |
