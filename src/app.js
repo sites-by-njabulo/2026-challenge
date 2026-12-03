@@ -405,13 +405,25 @@ function leadLite(r, now, s, forCall) {
 }
 const ACTIVE = "l.opted_out = 0 AND l.status NOT IN ('closed','not_interested')";
 /* A lead nobody has spoken to yet (status new) only enters the call queue when the owner name is known (his rule 2026-12-02). Leads already in a conversation stay in it. The leads without an owner are not deleted: they come back the moment an owner name is saved. */
-const CALL_ELIGIBLE = "l.opted_out = 0 AND l.status IN ('new','follow_up','replied') AND l.phone_norm IS NOT NULL AND (l.status <> 'new' OR (l.owner_name IS NOT NULL AND TRIM(l.owner_name) <> ''))";
-/* His rule 2026-12-03: a new lead whose Google profile shows more than 100 reviews is not worth a call, so it stays out of the call queue. Unknown review counts stay in. Leads already in a conversation are never hidden. */
+const CALL_ELIGIBLE = "l.opted_out = 0 AND l.status IN ('new','follow_up','replied') AND l.phone_norm IS NOT NULL";
+/* His rules for a lead nobody has spoken to yet (status new), 2026-12-02 and 2026-12-03. It stays out of the call queue when:
+   - the owner odds are LOW (a big operation, the owner will not pick up) or it is a known national chain;
+   - the Google profile shows more than 100 reviews;
+   - there is no owner name and the review count is not known to be 100 or fewer (no owner name is fine for a small profile).
+   Leads already in a conversation are never hidden, and nothing is deleted: change the odds, add an owner name and the lead comes back. */
 const MAX_REVIEWS_TO_CALL = 100;
+const BIG_CHAIN = /roto.?rooter|mr\.? rooter|benjamin franklin|one hour (heating|air)|horizon services|aire serv|service experts|ars rescue/i;
+function reviewCountOf(r) {
+  const m = String(r.notes || '').match(/Google rating ([\d.]+) \(([\d,]+) reviews\)/);
+  return m ? Number(m[2].replace(/,/g, '')) : null;
+}
 function tooBigToCall(r) {
   if (r.status !== 'new') return false;
-  const m = String(r.notes || '').match(/Google rating ([\d.]+) \(([\d,]+) reviews\)/);
-  return !!m && Number(m[2].replace(/,/g, '')) > MAX_REVIEWS_TO_CALL;
+  if (String(r.owner_odds || '').toUpperCase() === 'LOW' || BIG_CHAIN.test(String(r.business_name || ''))) return true;
+  const n = reviewCountOf(r);
+  if (n != null && n > MAX_REVIEWS_TO_CALL) return true;
+  const hasOwner = r.owner_name != null && String(r.owner_name).trim() !== '';
+  return !hasOwner && n == null;
 }
 const intOr0 = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(n, 100000) : 0; };
 

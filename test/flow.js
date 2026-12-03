@@ -546,13 +546,13 @@ async function wholeDatabaseText() {
       await call('POST', '/api/leads', { business_name: n, phone: '(555) 320-' + String(1000 + qn), owner_name: 'Test Owner', city: 'Queueville', state: 'NY', owner_odds: o, owner_odds_score: s });
     }
     const tqo = (await call('GET', '/api/calls?ready_limit=400&now=' + encodeURIComponent(NOWQ))).json;
-    check('calls queue: HIGH first, then MEDIUM, then LOW, then no odds, and the old order (by id) inside each', JSON.stringify(qNames(tqo)) === JSON.stringify(['Qodds 3 high 40', 'Qodds 5 high 90', 'Qodds 4 med', 'Qodds 2 low', 'Qodds 1 none']), qNames(tqo));
+    check('calls queue: HIGH first, then MEDIUM, then no odds, and the old order (by id) inside each; a LOW lead is not in the queue at all', JSON.stringify(qNames(tqo)) === JSON.stringify(['Qodds 3 high 40', 'Qodds 5 high 90', 'Qodds 4 med', 'Qodds 1 none']), qNames(tqo));
     const rk = (o) => (o === 'HIGH' ? 0 : o === 'MEDIUM' ? 1 : o === 'LOW' ? 2 : 3);
     check('calls queue: the whole ready list is in odds order', tqo.queue.ready.every((x, i, a) => i === 0 || rk(a[i - 1].owner_odds) <= rk(x.owner_odds)) && tqo.queue.ready[0].owner_odds === 'HIGH', tqo.queue.ready.map((x) => x.owner_odds));
     const obefore = { ready: tqo.queue.ready_total, later: tqo.queue.later_total, no_tz: tqo.queue.no_tz_total };
     await db.run('UPDATE leads SET owner_odds = NULL, owner_odds_score = NULL');
     const tqn = (await call('GET', '/api/calls?ready_limit=400&now=' + encodeURIComponent(NOWQ))).json;
-    check('calls queue: odds change only the order, never who is in it or the counts', tqn.queue.ready_total === obefore.ready && tqn.queue.later_total === obefore.later && tqn.queue.no_tz_total === obefore.no_tz && tqn.queue.ready.map((x) => x.id).sort((a, b) => a - b).join() === tqo.queue.ready.map((x) => x.id).sort((a, b) => a - b).join(), [obefore, tqn.queue.ready_total]);
+    check('calls queue: clearing the odds brings the LOW lead back and changes nothing else', tqn.queue.ready_total === obefore.ready + 1 && tqn.queue.later_total === obefore.later && tqn.queue.no_tz_total === obefore.no_tz && tqn.queue.ready.filter((x) => x.business_name !== 'Qodds 2 low').map((x) => x.id).sort((a, b) => a - b).join() === tqo.queue.ready.map((x) => x.id).sort((a, b) => a - b).join(), [obefore, tqn.queue.ready_total]);
     const noOwner = (await call('POST', '/api/leads', { business_name: 'Noowner Queue Test', phone: '(555) 320-2001', city: 'Queueville', state: 'NY' })).json.lead;
     const withOwner = (await call('POST', '/api/leads', { business_name: 'Owner Queue Test', owner_name: 'Dana', phone: '(555) 320-2002', city: 'Queueville', state: 'NY' })).json.lead;
     const tqw = (await call('GET', '/api/calls?ready_limit=400&now=' + encodeURIComponent(NOWQ))).json;
@@ -567,6 +567,11 @@ async function wholeDatabaseText() {
     const tqv = (await call('GET', '/api/calls?ready_limit=400&later_limit=400&now=' + encodeURIComponent(NOWQ))).json;
     const inQv = (id) => [...tqv.queue.ready, ...tqv.queue.later, ...tqv.queue.no_tz].some((x) => x.id === id);
     check('calls queue: a new lead with more than 100 Google reviews stays out, 100 or fewer (and unknown) stay in', !inQv(bigRev.id) && inQv(smallRev.id) && inQv(edgeRev.id) && inQv(withOwner.id), [inQv(bigRev.id), inQv(smallRev.id), inQv(edgeRev.id)]);
+    const noOwSmall = (await call('POST', '/api/leads', { business_name: 'Noowner Small Queue Test', phone: '(555) 320-2006', city: 'Queueville', state: 'NY', notes: 'Google rating 4.8 (40 reviews)' })).json.lead;
+    const chainLead = (await call('POST', '/api/leads', { business_name: 'Roto-Rooter Plumbing Queue Test', owner_name: 'Pat', phone: '(555) 320-2007', city: 'Queueville', state: 'NY', notes: 'Google rating 4.1 (60 reviews)' })).json.lead;
+    const tqz = (await call('GET', '/api/calls?ready_limit=400&later_limit=400&now=' + encodeURIComponent(NOWQ))).json;
+    const inQz = (id) => [...tqz.queue.ready, ...tqz.queue.later, ...tqz.queue.no_tz].some((x) => x.id === id);
+    check('calls queue: no owner name is fine when the profile has 100 reviews or fewer; a national chain stays out', inQz(noOwSmall.id) && !inQz(chainLead.id), [inQz(noOwSmall.id), inQz(chainLead.id)]);
     check('calls queue: with no odds anywhere the order is the original one (least time left, then id)', tqn.queue.ready.every((x, i, a) => i === 0 || a[i - 1].window.minsLeft < x.window.minsLeft || (a[i - 1].window.minsLeft === x.window.minsLeft && a[i - 1].id < x.id)), 1);
     check('queue and follow-up rows carry the odds fields', 'owner_odds' in tqn.queue.ready[0] && 'owner_odds_score' in tqn.queue.ready[0] && 'owner_odds' in (await call('GET', '/api/followups?limit=1')).json.rows[0], 1);
     // put some odds back for the export and migration checks
