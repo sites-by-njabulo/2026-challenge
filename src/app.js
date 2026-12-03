@@ -404,7 +404,8 @@ function leadLite(r, now, s, forCall) {
   };
 }
 const ACTIVE = "l.opted_out = 0 AND l.status NOT IN ('closed','not_interested')";
-const CALL_ELIGIBLE = "l.opted_out = 0 AND l.status IN ('new','follow_up','replied') AND l.phone_norm IS NOT NULL";
+/* A lead nobody has spoken to yet (status new) only enters the call queue when the owner name is known (his rule 2026-12-02). Leads already in a conversation stay in it. The leads without an owner are not deleted: they come back the moment an owner name is saved. */
+const CALL_ELIGIBLE = "l.opted_out = 0 AND l.status IN ('new','follow_up','replied') AND l.phone_norm IS NOT NULL AND (l.status <> 'new' OR (l.owner_name IS NOT NULL AND TRIM(l.owner_name) <> ''))";
 const intOr0 = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(n, 100000) : 0; };
 
 async function todayData(now, followLimit) {
