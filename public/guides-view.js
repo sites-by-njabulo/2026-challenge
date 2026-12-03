@@ -19,6 +19,13 @@ const requiredDirs = (data) => dirsOn(data).filter((d) => !G.isOptional(d.key));
 
 export const hasGuides = (data) => guidesOn(data).length > 0;
 
+/* One summary for the Start here panel on the home page: how many guides, how many are done, and the time for all of them. null when this client has none. */
+export function guidesStatus(data) {
+  const list = guidesOn(data);
+  if (!list.length) return null;
+  return { count: list.length, done: list.filter((g) => stateOf(data, g.key).done).length, time: G.fmtMinutes(list.reduce((n, g) => n + minutesFor(data, g), 0)) };
+}
+
 /* ---------- home page: "What you need to do" ---------- */
 export function guidesSection(data, open, section) {
   const list = guidesOn(data);

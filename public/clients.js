@@ -143,7 +143,7 @@ export async function renderClient(view, id) {
           h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Edit stage', onclick: () => stageDialog(s) }, icon('edit', 18)),
           h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Delete stage', onclick: () => run(async () => { if (await confirmDialog({ title: 'Delete the ' + s.name + ' stage?', message: 'It is removed from the client\'s timeline.', confirmLabel: 'Delete', danger: true })) { d.stages = (await api('DELETE', '/api/client-stages/' + s.id)).stages; drawProject(); } }) }, icon('trash', 18)))))),
       h('div', { style: 'padding-top:12px' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => stageDialog(null) }, icon('plus', 16), 'Add stage')),
-      h('div', { class: 'field', style: 'margin-top:22px;max-width:620px' }, h('label', { for: 'working-on' }, 'What we are working on now (the client sees this at the top)'), working,
+      h('div', { class: 'field', style: 'margin-top:22px;max-width:620px' }, h('label', { for: 'working-on' }, 'What we are working on now (the client sees this under Your project. Leave it empty and the page shows a plain line made from the stage.)'), working,
         h('div', { style: 'padding-top:6px' }, h('button', { class: 'btn', type: 'button', onclick: () => run(async () => { d.client = (await api('PATCH', '/api/clients/' + id, { working_on: working.value })).client; toast('Saved'); }) }, 'Save')))));
   }
   const rot = (el, deg) => { el.style.transform = 'rotate(' + deg + 'deg)'; return el; };

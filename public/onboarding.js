@@ -125,6 +125,7 @@ export function renderFormEditor(host, opts) {
     const dots = h('div', { class: 'form-dots', role: 'group', 'aria-label': 'Sections' }, ...F.SECTIONS.map((x, i) => h('button', { type: 'button', class: i === idx ? 'on' : prog[i].answered ? 'some' : '', 'aria-label': 'Section ' + (i + 1) + ': ' + x.title, 'aria-current': i === idx ? 'step' : undefined, onclick: async () => { idx = i; renderSection(true); } })));
     missBox.hidden = true;
     body.replaceChildren(
+      h('p', null, h('button', { class: 'btn ghost sm', type: 'button', id: 'form-back', onclick: later }, icon('chevL', 16), 'Back to my project')),
       opts.welcome && idx === 0 ? h('div', { class: 'welcome' }, h('h1', null, opts.welcome.title), h('p', null, opts.welcome.text)) : null,
       h('div', { class: 'form-top' }, h('div', { class: 'form-step' }, 'Section ' + (idx + 1) + ' of ' + F.SECTIONS.length), status),
       h('div', { class: 'bar done thin', role: 'progressbar', 'aria-valuemin': '1', 'aria-valuemax': String(F.SECTIONS.length), 'aria-valuenow': String(idx + 1), 'aria-label': 'Form progress' }, h('i', { style: 'width:' + Math.round(((idx + 1) / F.SECTIONS.length) * 100) + '%' })),

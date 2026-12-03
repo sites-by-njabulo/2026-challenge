@@ -76,11 +76,38 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('a password under 8 characters is refused', await cp.evaluate(() => document.querySelector('#pw') !== null && /8 or more|at least 8/i.test(document.body.textContent)), 1);
     await cp.$eval('#pw', (e) => { e.value = ''; });
     await cp.type('#pw', CPW); await cp.keyboard.press('Enter');
-    await cp.waitForSelector('.form-wrap');
+    await cp.waitForSelector('#start-here');
+    const homeWords = () => cp.evaluate(() => { const t = document.body.innerText; return !/[\u2013\u2014]/.test(t) && !/\bcost/i.test(t) && !/\b(simple|simply|real|really)\b/i.test(t); });
+    const sideOk = () => cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    check('after choosing a password the client lands on the HOME page with the Start here panel, not in the form', await cp.evaluate(() => !document.querySelector('.form-wrap') && !!document.querySelector('.p-start') && /Start here/.test(document.querySelector('#start-h').textContent) && /Hello, Ana/.test(document.querySelector('h1').textContent)), await cp.evaluate(() => document.body.innerText.slice(0, 300)));
+    check('the top says the business name and where the project is', await cp.evaluate(() => /Rivera Plumbing/.test(document.querySelector('.p-welcome').textContent) && /Your project is at: Onboarding/.test(document.querySelector('#project-at').textContent)), await cp.evaluate(() => document.querySelector('.p-welcome').textContent));
+    check('the short welcome strip says what this page is and can be dismissed', await cp.evaluate(() => /This is your project page\. Everything we do for you shows up here\. Start with the steps below\./.test(document.querySelector('#welcome-strip').textContent) && !!document.querySelector('#welcome-dismiss')), 1);
+    check('Start here is the first block after the welcome and shows the form step first with its time, status and one button', await cp.evaluate(() => { const c = document.querySelector('#step-form'); const first = document.querySelector('.p-steps li'); return first === c && /About 15 minutes/.test(c.textContent) && /Not started/.test(c.textContent) && c.querySelectorAll('button').length === 1 && /Start the questions/.test(c.querySelector('button').textContent); }), 1);
+    check('the guides step shows About 1 hour in total, and the progress line says 0 of 2 done (no agreement sent yet)', await cp.evaluate(() => /About 1 hour in total/.test(document.querySelector('#step-guides').textContent) && /Not started/.test(document.querySelector('#step-guides').textContent) && /^0 of 2 done$/.test(document.querySelector('#start-progress').textContent.trim()) && !document.querySelector('#step-contract')), await cp.evaluate(() => document.querySelector('.p-start').textContent));
+    check('before anything is sent, Needs you now lists the business questions and nothing else', await cp.evaluate(() => { const u = document.querySelector('#urgent'); return !!u && u.querySelectorAll('li').length === 1 && /Answer your business questions/.test(u.textContent); }), 1);
+    check('the home page has a jump bar to every part and a Your project block with working on and happens next', await cp.evaluate(() => [...document.querySelectorAll('.p-jump-link')].map((a) => a.textContent).join('|') === 'Start here|Project|To-do|Updates|Messages|Files|Account' && /We are getting ready for you/.test(document.querySelector('#working-now').textContent) && document.querySelectorAll('#happens-next li').length >= 2 && /You/.test(document.querySelector('#happens-next li').textContent)), await cp.evaluate(() => document.querySelector('#project').textContent.slice(0, 500)));
+    check('empty updates read well', await cp.evaluate(() => /No updates yet\. We will post here as soon as work starts\./.test(document.querySelector('#updates').textContent)), 1);
+    check('the first home page has clean words and no dashes', await homeWords(), 1);
+    check('no sideways scroll on the first home page at 390 wide', await sideOk(), await cp.evaluate(() => document.documentElement.scrollWidth));
+    await cp.screenshot({ path: path.join(SHOTS, 'h1-home-first-visit-phone.png'), fullPage: true });
+    await cp.screenshot({ path: path.join(SHOTS, 'h1b-home-first-screen-phone.png') });
+    await cp.setViewport({ width: 360, height: 760 });
+    check('and none at 360 wide', await sideOk(), await cp.evaluate(() => document.documentElement.scrollWidth));
+    check('the jump links, step buttons and Got it are at least 44 px tall', await cp.evaluate(() => [...document.querySelectorAll('.p-jump-link, .p-stepcard .btn, #urgent .btn, #welcome-dismiss')].every((e) => e.getBoundingClientRect().height >= 43.5)), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'h1c-home-first-screen-360.png') });
+    await cp.setViewport({ width: 390, height: 800 });
+    // the form step opens the form, and Back to my project returns to the home page
+    await cp.click('#start-form');
+    await cp.waitForSelector('.form-wrap #q-business_name');
     const welcome = await cp.evaluate(() => document.querySelector('.welcome') && document.querySelector('.welcome').textContent);
-    check('after choosing a password the client lands on the welcome screen with the form first', /Welcome, Ana\./.test(welcome) && /about 15 minutes/.test(welcome) && /answers save as you go/.test(welcome), welcome);
+    check('the Start the questions button opens the form, with a short intro', /Your business questions/.test(welcome) && /about 15 minutes/.test(welcome) && /answers save as you go/.test(welcome), welcome);
     check('the form shows section 1 of 9, a progress bar and the password warning', await cp.evaluate(() => /Section 1 of 9/.test(document.body.textContent) && !!document.querySelector('.bar [style*="width"]') && /Do not type passwords here/.test(document.querySelector('.pw-note').textContent)), 1);
     await cp.screenshot({ path: path.join(SHOTS, 'c3-form-phone.png') });
+    await cp.click('#form-back');
+    await cp.waitForSelector('#start-here');
+    check('Back to my project returns to the home page and the step is still Not started', await cp.evaluate(() => !document.querySelector('.form-wrap') && /Not started/.test(document.querySelector('#step-form').textContent)), 1);
+    await cp.click('#start-form');
+    await cp.waitForSelector('#q-business_name');
     check('the invite link is gone from the address bar', await cp.evaluate(() => !location.hash.includes('invite')), await cp.evaluate(() => location.href));
     check('the link no longer works a second time', await (async () => { const p3 = await ctx2.newPage(); await p3.goto('about:blank'); const r = await cp.evaluate(async (t) => (await fetch('/api/invite/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) })).status, link.split('/invite/')[1]); await p3.close(); return r === 404; })(), 1);
 
@@ -92,10 +119,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await cp.waitForFunction(() => /Saved/.test(document.querySelector('.savestate').textContent), { timeout: 6000 });
     check('answers autosave without pressing anything', true, 1);
     await cp.reload({ waitUntil: 'domcontentloaded' });
-    await cp.waitForSelector('.form-wrap, #form-banner');
-    // after reload the client has answers, so the project page with the banner comes first
-    check('after a reload the draft is kept and the project page shows a Continue button', await cp.evaluate(() => /Continue the questions/.test(document.body.textContent)), await cp.evaluate(() => document.body.textContent.slice(0, 300)));
+    await cp.waitForSelector('#start-here');
+    // every sign in lands on the home page, even with answers saved
+    check('after a reload the client lands on the home page again, the draft is kept and the step says In progress with a Continue button', await cp.evaluate(() => !document.querySelector('.form-wrap') && /In progress/.test(document.querySelector('#step-form').textContent) && /Continue the questions/.test(document.querySelector('#start-form').textContent)), await cp.evaluate(() => document.body.textContent.slice(0, 300)));
+    check('the welcome strip comes back until it is dismissed, then it is remembered for this client', await cp.evaluate(() => !!document.querySelector('#welcome-strip')) && await (async () => { await cp.click('#welcome-dismiss'); const gone = await cp.evaluate(() => !document.querySelector('#welcome-strip')); await cp.reload({ waitUntil: 'domcontentloaded' }); await cp.waitForSelector('#start-here'); return gone && await cp.evaluate(() => !document.querySelector('#welcome-strip')); })(), 1);
     await cp.screenshot({ path: path.join(SHOTS, 'c4-portal-before-form.png'), fullPage: true });
+    await cp.screenshot({ path: path.join(SHOTS, 'h2-home-form-in-progress-phone.png') });
 
     /* ---------- owner: write and send the agreement, mark the deposit (the client has NOT sent the form yet) ---------- */
     await page.waitForSelector('#ct-create');
@@ -119,14 +148,41 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await sleep(400);
     check('the owner marks the deposit received and keeps a private note', (await db.get('SELECT deposit_received, deposit_note FROM clients LIMIT 1')).deposit_received === 1 && /55881/.test((await db.get('SELECT deposit_note FROM clients LIMIT 1')).deposit_note), 1);
     await page.screenshot({ path: path.join(SHOTS, 'c12-owner-contract-sent.png'), fullPage: true });
+    const cid = (await db.get('SELECT id FROM clients LIMIT 1')).id;
+    const yd = new Date(); yd.setDate(yd.getDate() - 1);
+    const yKey = yd.getFullYear() + '-' + String(yd.getMonth() + 1).padStart(2, '0') + '-' + String(yd.getDate()).padStart(2, '0');
+    const far = new Date(); far.setDate(far.getDate() + 20);
+    const fKey = far.getFullYear() + '-' + String(far.getMonth() + 1).padStart(2, '0') + '-' + String(far.getDate()).padStart(2, '0');
+    await page.evaluate(async (id, d1, d2) => { const post = (b) => fetch('/api/clients/' + id + '/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }); await post({ assignee: 'client', title: 'Send your team photo', due_date: d1 }); await post({ assignee: 'client', title: 'Pick your favorite color', due_date: d2 }); }, cid, yKey, fKey);
 
     /* ---------- client: the Step 2 banner sits BELOW the form banner while the form is not sent ---------- */
     await cp.setViewport({ width: 390, height: 800 });
     await cp.reload({ waitUntil: 'domcontentloaded' });
-    await cp.waitForSelector('#contract-banner');
-    check('while the form is not sent, the Step 2 banner is below the Step 1 form banner', await cp.evaluate(() => { const f = document.querySelector('#form-banner'), c = document.querySelector('#contract-banner'); return !!f && !!c && !!(f.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) && /Step 1/.test(f.textContent) && /Step 2/.test(c.textContent) && /Sign your agreement/.test(c.textContent); }), await cp.evaluate(() => document.querySelector('.p-main').textContent.slice(0, 300)));
-    check('the portal shows Deposit received as a tick and no money anywhere on the home page', await cp.evaluate(() => /Deposit received/.test(document.querySelector('#deposit-tick').textContent) && !/\$|55881|card on the call/.test(document.body.innerText)), 1);
+    await cp.waitForSelector('#step-contract');
+    check('while the form is not sent, the agreement step is number 2, below the form step (the CONTRACT_AFTER_FORM order)', await cp.evaluate(() => { const f = document.querySelector('#step-form'), c = document.querySelector('#step-contract'); return !!f && !!c && !!(f.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) && /Step 1:/.test(f.textContent) && /Step 2:/.test(c.textContent) && /Read and sign your agreement/.test(c.textContent) && /You can read it now/.test(c.textContent) && /^0 of 3 done$/.test(document.querySelector('#start-progress').textContent.trim()); }), await cp.evaluate(() => document.querySelector('.p-start').textContent.slice(0, 400)));
+    check('Needs you now shows the overdue to-do first, then the questions and the agreement, and hides the one due in 20 days', await cp.evaluate(() => { const u = document.querySelector('#urgent'); const li = [...u.querySelectorAll('li')]; return li.length === 3 && /Send your team photo/.test(li[0].textContent) && /Overdue/.test(li[0].textContent) && /Answer your business questions/.test(li[1].textContent) && /Sign your agreement/.test(li[2].textContent) && !/favorite color/.test(u.textContent) && /^3$/.test(u.querySelector('.count').textContent); }), await cp.evaluate(() => document.querySelector('#urgent').textContent));
+    check('and the due in 20 days to-do still shows in the to-do list with its date, with You marked on the row', await cp.evaluate(() => { const r = [...document.querySelectorAll('#todo li')].find((x) => /favorite color/.test(x.textContent)); return !!r && /Due /.test(r.textContent) && !!r.querySelector('.p-who.you'); }), 1);
+    check('the portal shows Deposit received as a tick inside Start here and no money anywhere on the home page', await cp.evaluate(() => /Deposit received/.test(document.querySelector('.p-start #deposit-tick').textContent) && !/\$|55881|card on the call/.test(document.body.innerText)), 1);
+    check('the home page with three steps and urgent items has clean words and no sideways scroll', await homeWords() && await sideOk(), 1);
     await cp.screenshot({ path: path.join(SHOTS, 'c13-portal-two-steps-phone.png'), fullPage: true });
+    await cp.screenshot({ path: path.join(SHOTS, 'h3-home-three-steps-urgent-phone.png') });
+    // a jump link scrolls to its part and moves focus there
+    await cp.evaluate(() => document.querySelector('.p-jump-link[data-jump="messages"]').click());
+    await cp.waitForFunction(() => { const r = document.getElementById('messages').getBoundingClientRect(); return r.top >= 0 && r.top < window.innerHeight - 100; }, { timeout: 6000 }).catch(() => {});
+    check('a jump link takes the client to that part of the page and moves focus there', await cp.evaluate(() => { const r = document.getElementById('messages').getBoundingClientRect(); return document.activeElement.id === 'messages' && r.top >= 0 && r.top < window.innerHeight - 100 && window.scrollY > 300; }), await cp.evaluate(() => [document.activeElement.id, window.scrollY, document.getElementById('messages').getBoundingClientRect().top]));
+    await cp.evaluate(() => window.scrollTo(0, 0));
+    // the agreement step opens the agreement, and Back returns home
+    await cp.click('#open-contract');
+    await cp.waitForSelector('#sign-section');
+    check('the Read and sign button opens the agreement', await cp.evaluate(() => !!document.querySelector('.contract-body') && !document.querySelector('#start-here')), 1);
+    await cp.click('#contract-back');
+    await cp.waitForSelector('#start-here');
+    check('Back to my project returns to the home page, nothing is signed yet, and there is no thank you box', await cp.evaluate(() => !!document.querySelector('#step-contract') && !document.querySelector('#thanks-signed') && /Not started/.test(document.querySelector('#step-contract').textContent)), 1);
+    // the setup guides step scrolls to the guides list
+    await cp.click('#open-guides');
+    await cp.waitForFunction(() => { const r = document.getElementById('guides').getBoundingClientRect(); return r.top >= 0 && r.top < window.innerHeight - 100; }, { timeout: 6000 }).catch(() => {});
+    check('the setup guides step takes the client to the guides list', await cp.evaluate(() => { const r = document.getElementById('guides').getBoundingClientRect(); return document.activeElement.id === 'guides' && r.top >= 0 && r.top < window.innerHeight - 100; }), await cp.evaluate(() => [document.activeElement.id, document.getElementById('guides').getBoundingClientRect().top, window.scrollY]));
+    await cp.evaluate(() => window.scrollTo(0, 0));
     await cp.click('#start-form');
     await cp.waitForSelector('#q-business_name');
     check('the saved answer is back in the field', await cp.$eval('#q-business_name', (e) => e.value) === 'Rivera Plumbing', 1);
@@ -152,9 +208,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await cp.screenshot({ path: path.join(SHOTS, 'c6-confirm-send.png') });
     await cp.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find((b) => /Send my answers/.test(b.textContent)).click());
     await cp.waitForSelector('#thanks');
-    check('after sending: Thank you and what happens next, with the timeline on the page', await cp.evaluate(() => /Thank you\. Here is what happens next/.test(document.querySelector('#thanks').textContent) && !!document.querySelector('#timeline') && !document.querySelector('#form-banner')), 1);
-    check('the client sees stage, to-dos, timeline, updates, messages and links', await cp.evaluate(() => ['status-card', 'todo', 'timeline', 'updates', 'messages', 'links'].every((id) => !!document.getElementById(id))), 1);
+    check('after sending: back on the home page with Thank you and what happens next, and the form step now says Done', await cp.evaluate(() => /Thank you\. Here is what happens next/.test(document.querySelector('#thanks').textContent) && !!document.querySelector('#timeline') && !document.querySelector('.form-wrap') && document.querySelector('#step-form').dataset.state === 'done' && /Read my answers/.test(document.querySelector('#start-form').textContent) && /^1 of 3 done$/.test(document.querySelector('#start-progress').textContent.trim()) && !document.querySelector('#urgent li[data-urgent="form"]')), await cp.evaluate(() => document.querySelector('.p-start').textContent));
+    check('the client sees start, urgent, project, stage, to-dos, timeline, updates, messages and links', await cp.evaluate(() => ['start-here', 'urgent', 'project', 'status-card', 'todo', 'timeline', 'updates', 'messages', 'links'].every((id) => !!document.getElementById(id))), 1);
     await cp.screenshot({ path: path.join(SHOTS, 'c7-portal-home-phone.png'), fullPage: true });
+    await cp.screenshot({ path: path.join(SHOTS, 'h4-home-after-form-phone.png') });
     check('no sideways scroll on the portal at 390 wide', await cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), await cp.evaluate(() => document.documentElement.scrollWidth));
     await cp.setViewport({ width: 360, height: 760 });
     check('and none at 360 wide', await cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), await cp.evaluate(() => document.documentElement.scrollWidth));
@@ -172,8 +229,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     /* ---------- client: Step 2, read and sign the agreement on a phone (390 wide) ---------- */
     await cp.setViewport({ width: 390, height: 800 });
     await cp.reload({ waitUntil: 'domcontentloaded' });
-    await cp.waitForSelector('#contract-banner');
-    check('after the form is sent the Step 2 banner is the first step on the page', await cp.evaluate(() => !document.querySelector('#form-banner') && /Step 2/.test(document.querySelector('#contract-banner').textContent) && /Read your agreement, then sign it by typing your name/.test(document.querySelector('#contract-banner').textContent)), 1);
+    await cp.waitForSelector('#step-contract');
+    check('after the form is sent the agreement is the next step (highlighted) and says to sign by typing the name', await cp.evaluate(() => document.querySelector('#step-form').dataset.state === 'done' && document.querySelector('.p-stepcard.next').id === 'step-contract' && /Step 2:/.test(document.querySelector('#step-contract').textContent) && /Read your agreement, then sign it by typing your name/.test(document.querySelector('#step-contract').textContent)), 1);
     check('and the Sign your agreement to-do is waiting, not ticked', await cp.evaluate(() => { const t = document.querySelector('.todo-tick[aria-label="Sign your agreement"]'); return !!t && t.getAttribute('aria-checked') === 'false'; }), 1);
     await cp.click('#open-contract');
     await cp.waitForSelector('#sign-section');
@@ -203,10 +260,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await cp.screenshot({ path: path.join(SHOTS, 'c15-contract-signed-phone.png'), fullPage: true });
     check('no sideways scroll after signing', await cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 1);
     await cp.click('#contract-back');
-    await cp.waitForSelector('#contract-signed');
-    check('back on the project page it says Agreement signed and the to-do is ticked', await cp.evaluate(() => /Agreement signed/.test(document.querySelector('#contract-signed').textContent) && !document.querySelector('#contract-banner') && document.querySelector('.todo-tick[aria-label="Sign your agreement"]').getAttribute('aria-checked') === 'true'), 1);
+    await cp.waitForSelector('#thanks-signed');
+    check('back on the home page there is a thank you for signing, the agreement step says Done and the to-do is ticked', await cp.evaluate(() => /Your agreement is signed/.test(document.querySelector('#thanks-signed').textContent) && document.querySelector('#step-contract').dataset.state === 'done' && /Read or download/.test(document.querySelector('#open-contract').textContent) && /^2 of 3 done$/.test(document.querySelector('#start-progress').textContent.trim()) && document.querySelector('.todo-tick[aria-label="Sign your agreement"]').getAttribute('aria-checked') === 'true'), await cp.evaluate(() => document.querySelector('.p-start').textContent));
+    check('and the agreement is gone from Needs you now', await cp.evaluate(() => !document.querySelector('#urgent li[data-urgent="contract"]') && !!document.querySelector('#urgent li[data-urgent^="task-"]')), 1);
     check('the signed home page still shows no money, only the Deposit received tick', await cp.evaluate(() => !/\$|55881/.test(document.body.innerText) && !!document.querySelector('#deposit-tick')), 1);
+    check('the signed home page has clean words and no sideways scroll', await homeWords() && await sideOk(), 1);
     await cp.screenshot({ path: path.join(SHOTS, 'c16-portal-signed-phone.png'), fullPage: true });
+    await cp.screenshot({ path: path.join(SHOTS, 'h5-home-after-signing-phone.png') });
+    // ticking the overdue to-do empties Needs you now, so the block disappears
+    await cp.evaluate(() => document.querySelector('.todo-tick[aria-label="Send your team photo"]').click());
+    await cp.waitForFunction(() => !document.querySelector('#urgent'), { timeout: 5000 }).catch(() => {});
+    check('when nothing is overdue, due soon or blocking, the Needs you now block is hidden', await cp.evaluate(() => !document.querySelector('#urgent')), 1);
+    await cp.evaluate(() => document.querySelector('#thanks-close').click());
+    check('the thank you box closes with Got it', await cp.evaluate(() => !document.querySelector('#thanks-signed')), 1);
 
     /* ---------- client: the setup guides on a phone (390 wide) ---------- */
     const noSide = () => cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
@@ -290,6 +356,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('the whole guides area has no dashes and never says cost', await cleanWords(), 1);
     await cp.setViewport({ width: 360, height: 760 });
     check('and nothing scrolls sideways at 360 wide', await noSide(), 1);
+    check('with 2 of 5 guides done the Start here guides step says In progress and 2 of 5 guides done', await cp.evaluate(() => document.querySelector('#step-guides').dataset.state === 'doing' && /2 of 5 guides done/.test(document.querySelector('#step-guides').textContent) && /In progress/.test(document.querySelector('#step-guides').textContent)), await cp.evaluate(() => document.querySelector('#step-guides').textContent));
+    // finish the other guides: every first step is done, so Start here becomes a small All set line
+    const setGuides = (done) => cp.evaluate(async (d) => { for (const k of ['search_console', 'analytics', 'logins']) await fetch('/api/portal/guides/' + k, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ done: d }) }); }, done);
+    await setGuides(true);
+    await cp.reload({ waitUntil: 'domcontentloaded' });
+    await cp.waitForSelector('#start-here');
+    check('when every first step is done, Start here collapses into a small All set line (the deposit tick stays)', await cp.evaluate(() => { const a = document.querySelector('.p-allset#start-here'); return !!a && /All set/.test(a.textContent) && !document.querySelector('.p-steps') && !document.querySelector('.p-start') && !!document.querySelector('#deposit-tick'); }), await cp.evaluate(() => document.querySelector('#start-here').textContent));
+    check('and the jump bar still points at Start here', await cp.evaluate(() => !!document.querySelector('.p-jump-link[data-jump="start-here"]') && !!document.getElementById('start-here')), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'h6-home-all-set-phone.png'), fullPage: true });
+    await setGuides(false);
+    await cp.setViewport({ width: 1366, height: 900 });
+    await cp.reload({ waitUntil: 'domcontentloaded' });
+    await cp.waitForSelector('#start-here');
+    check('the home page is good on a desktop screen too: one calm column, no sideways scroll', await cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && document.querySelector('.portal').getBoundingClientRect().width <= 760), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'h7-home-desktop.png') });
+    await cp.setViewport({ width: 360, height: 760 });
 
     // separation in the browser
     await cp.goto(BASE + '/#/clients', { waitUntil: 'domcontentloaded' });
