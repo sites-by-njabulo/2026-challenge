@@ -3,7 +3,9 @@ import { h, icon, api, toast, dialog, head, confirmDialog, fmtDay, fmtDateTime, 
 import { renderAnswers, copyText } from './onboarding.js';
 import './onboarding-form.js';
 import { mountContract } from './contract-owner.js';
+import './guides.js';
 const F = window.OnboardingForm;
+const G = window.Guides;
 
 const fld = (label, el, hint, id) => h('div', { class: 'field' }, h('label', { for: id }, label), el, hint ? h('p', { class: 'hint' }, hint) : null);
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || 'there';
@@ -71,8 +73,8 @@ export async function renderClient(view, id) {
   let d = await api('GET', '/api/clients/' + id);
   const sec = (title, count, ...kids) => h('section', { class: 'section' }, h('div', { class: 'sec-head' }, h('h2', null, title), count == null ? null : h('span', { class: 'count' }, count)), ...kids);
   const headBox = h('div'), box = () => h('div', { class: 'cbox' });
-  const projectBox = box(), todoBox = box(), updatesBox = box(), msgBox = box(), linksBox = box(), formBox = box(), detailsBox = box(), contractBox = box();
-  view.append(h('p', null, h('a', { class: 'backlink', href: '#/clients' }, icon('chevL', 16), 'All clients')), headBox, projectBox, todoBox, formBox, contractBox, msgBox, updatesBox, linksBox, detailsBox);
+  const projectBox = box(), todoBox = box(), guidesBox = box(), updatesBox = box(), msgBox = box(), linksBox = box(), formBox = box(), detailsBox = box(), contractBox = box();
+  view.append(h('p', null, h('a', { class: 'backlink', href: '#/clients' }, icon('chevL', 16), 'All clients')), headBox, projectBox, todoBox, guidesBox, formBox, contractBox, msgBox, updatesBox, linksBox, detailsBox);
   const reload = async () => { d = await api('GET', '/api/clients/' + id); drawAll(); };
   const run = async (fn) => { try { await fn(); } catch (e) { toast(e.message, { error: true }); } };
 
@@ -188,6 +190,36 @@ export async function renderClient(view, id) {
       h('div', { style: 'padding-top:14px' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => taskDialog(null) }, icon('plus', 16), 'Add to-do'))));
   }
 
+  /* ----- setup guides: what the client has ticked, and a switch for each guide (and each directory) ----- */
+  function drawGuides() {
+    const st = (k) => d.guides.find((g) => g.key === k) || { key: k, enabled: true, done: false };
+    const dirs = G.DIRECTORIES;
+    const chip = (g) => (!g.enabled ? h('span', { class: 'chip flat muted' }, 'Off') : g.done ? h('span', { class: 'chip ok' }, 'Done' + (g.done_at ? ' ' + fmtDay(g.done_at.slice(0, 10)) : '')) : h('span', { class: 'chip flat' }, 'Not done yet'));
+    const sw = (key, label) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st(key).enabled, 'aria-label': 'Show to the client: ' + label, 'data-guide-switch': key, onchange: (e) => run(async () => {
+      const r = await api('PATCH', '/api/clients/' + id + '/guides/' + key, { enabled: e.target.checked }); d.guides = r.guides; d.tasks = r.tasks; drawGuides(); drawTodos();
+    }) }), 'Show to client');
+    const on = G.GUIDES.filter((g) => st(g.key).enabled);
+    const done = on.filter((g) => st(g.key).done).length;
+    const dirsDone = dirs.filter((x) => !x.optional && st(x.key).enabled && st(x.key).done).length, dirsAll = dirs.filter((x) => !x.optional && st(x.key).enabled).length;
+    const missing = G.TODOS.some((x) => !d.tasks.some((t) => t.guide === x.guide)) || d.tasks.some((t) => t.title === G.LOGINS_TODO_TITLE && !t.guide);
+    const videoRow = (g) => {
+      const cur = (d.guide_videos || {})[g.key] || { url: '', title: '' };
+      const url = h('input', { class: 'input', id: 'gv-url-' + g.key, inputmode: 'url', autocapitalize: 'none', placeholder: 'YouTube link, empty for no video', 'aria-label': 'YouTube link for ' + g.title, value: cur.url });
+      const title = h('input', { class: 'input', id: 'gv-title-' + g.key, maxlength: '120', placeholder: 'Video title', 'aria-label': 'Video title for ' + g.title, value: cur.title });
+      return h('div', { class: 'gs-video' }, h('strong', null, g.title), url, title, h('div', null, h('button', { class: 'btn ghost sm', type: 'button', id: 'gv-save-' + g.key, onclick: () => run(async () => {
+        d.guide_videos = (await api('PUT', '/api/guide-videos/' + g.key, { url: url.value, title: title.value })).guide_videos; drawGuides(); toast(url.value.trim() ? 'Video saved' : 'Video cleared');
+      }) }, 'Save video')));
+    };
+    guidesBox.replaceChildren(sec('Setup guides', on.length ? done + ' of ' + on.length + ' done' : 'All off',
+      h('p', { class: 'hint', style: 'padding-top:10px' }, 'The client sees these under What you need to do. Switch one off for a client who does not need it, for example a client with no Facebook.'),
+      h('ul', { class: 'gs-list', id: 'guide-status' }, ...G.GUIDES.map((g) => h('li', null,
+        h('div', { class: 'gs-row', 'data-guide': g.key }, h('span', { class: 'gs-name' }, h('strong', null, g.title), g.directories && st(g.key).enabled ? h('span', { class: 'meta', style: 'display:block' }, dirsDone + ' of ' + dirsAll + ' directories ticked') : null), chip(st(g.key)), sw(g.key, g.title)),
+        g.directories ? h('ul', { class: 'gs-list gs-sub' }, ...dirs.map((x) => h('li', { class: 'gs-row', 'data-guide': x.key }, h('span', { class: 'gs-name' }, x.name, x.optional ? h('span', { class: 'chip flat', style: 'margin-left:8px' }, 'Bonus') : null), chip({ ...st(x.key), enabled: st(x.key).enabled && st(g.key).enabled }), sw(x.key, x.name)))) : null))),
+      missing ? h('div', { style: 'padding-top:14px' }, h('button', { class: 'btn ghost sm', type: 'button', id: 'add-guide-todos', onclick: () => run(async () => { d.tasks = (await api('POST', '/api/clients/' + id + '/guides/todos')).tasks; drawTodos(); drawGuides(); toast('The setup to-dos are on the client list'); }) }, icon('plus', 16), 'Add the setup to-dos to this client')) : null,
+      h('details', { class: 'fold', style: 'margin-top:18px' }, h('summary', null, 'Videos for the guides', icon('chevR', 16)), h('div', { class: 'fold-body' },
+        h('p', { class: 'hint' }, 'A video shows at the top of a guide for every client. Leave the link empty for no video. Only YouTube links work.'), ...G.GUIDES.map(videoRow)))));
+  }
+
   /* ----- onboarding form answers ----- */
   function drawForm() {
     const f = d.form;
@@ -252,7 +284,7 @@ export async function renderClient(view, id) {
 
   /* the agreement and deposit section loads itself. When it changes something that shows up in the to-dos (sending or voiding adds or removes "Sign your agreement"), the to-dos are fetched again. */
   const drawContract = () => mountContract(contractBox, id, { sec, run }, async () => { try { const fresh = await api('GET', '/api/clients/' + id); d.tasks = fresh.tasks; drawTodos(); } catch (e) { /* the next reload shows it */ } });
-  function drawAll() { drawHeader(); drawProject(); drawTodos(); drawForm(); drawContract().catch((e) => contractBox.replaceChildren(h('div', { class: 'banner danger' }, icon('alert'), h('div', null, 'Could not load the agreement. ' + e.message)))); drawMessages(); drawUpdates(); drawLinks(); drawDetails(); }
+  function drawAll() { drawHeader(); drawProject(); drawTodos(); drawGuides(); drawForm(); drawContract().catch((e) => contractBox.replaceChildren(h('div', { class: 'banner danger' }, icon('alert'), h('div', null, 'Could not load the agreement. ' + e.message)))); drawMessages(); drawUpdates(); drawLinks(); drawDetails(); }
   drawAll();
   document.title = d.client.business_name + ' · Lead Tracker';
 }

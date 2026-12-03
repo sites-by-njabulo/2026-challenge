@@ -6,7 +6,7 @@ const db = require('./db');
 
 const TABLES = ['leads', 'contacts', 'deals', 'opt_outs', 'sessions', 'settings', 'call_tally', 'call_day', 'outreach_adj', 'email_snapshots', 'login_attempts',
   'clients', 'client_stages', 'client_tasks', 'client_updates', 'client_messages', 'client_links', 'client_forms', 'booked_calls', 'booked_messages',
-  'content_posts', 'content_days', 'contracts'];
+  'content_posts', 'content_days', 'contracts', 'client_guides'];
 
 const DDL = `
 SELECT pg_advisory_xact_lock(7283541);
@@ -161,6 +161,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_contracts_active ON contracts(client_id) W
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS deposit_received INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS deposit_received_at TEXT;
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS deposit_note TEXT;
+/* The setup guides (client portal). One row per client and guide key; no row means switched on and not done. Directory keys start with cit_.
+   enabled is the owner's switch for this client, done is the client's tick. The client id always comes from the session. */
+CREATE TABLE IF NOT EXISTS client_guides (
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  guide_key TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, done INTEGER NOT NULL DEFAULT 0, done_at TEXT,
+  PRIMARY KEY (client_id, guide_key)
+);
+/* Which setup guide a to-do opens (NULL for ordinary to-dos). */
+ALTER TABLE client_tasks ADD COLUMN IF NOT EXISTS guide TEXT;
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'owner';
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS client_id INTEGER REFERENCES clients(id) ON DELETE CASCADE;
 ${TABLES.map((t) => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`).join('\n')}
@@ -174,10 +183,11 @@ const LOOK = `SELECT
   (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'contacts' AND column_name = 'mailbox') AS mailbox,
   (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'leads' AND column_name IN ('owner_odds', 'owner_odds_score', 'rank_info')) AS odds,
   (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sessions' AND column_name IN ('role', 'client_id')) AS sess,
-  (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clients' AND column_name IN ('deposit_received', 'deposit_received_at', 'deposit_note')) AS deposit`;
+  (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clients' AND column_name IN ('deposit_received', 'deposit_received_at', 'deposit_note')) AS deposit,
+  (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'client_tasks' AND column_name = 'guide') AS tguide`;
 async function provision() {
   const look = await db.get(LOOK, TABLES);
-  if (!(look.secured === TABLES.length && look.mailbox === 1 && look.odds === 3 && look.sess === 2 && look.deposit === 3)) await db.exec(DDL);
+  if (!(look.secured === TABLES.length && look.mailbox === 1 && look.odds === 3 && look.sess === 2 && look.deposit === 3 && look.tguide === 1)) await db.exec(DDL);
   await db.run(FIX_OLD_STATUS);
 }
 

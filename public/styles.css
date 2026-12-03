@@ -642,3 +642,67 @@ dialog.bk-dlg { width: min(520px, calc(100vw - 24px)); }
 .ct-set { display: grid; gap: 14px; }
 .ct-dlg .field { margin-bottom: 12px; }
 @media (min-width: 700px) { .ct-row { grid-template-columns: 150px minmax(0, 1fr); align-items: start; gap: 4px 18px; } .ct-row > .ct-day { grid-row: span 3; align-content: start; } }
+
+/* ---------- setup guides (portal and owner) ---------- */
+.g-lead { margin: 12px 0 4px; max-width: 560px; }
+.g-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
+.g-row { width: 100%; min-height: 64px; display: grid; grid-template-columns: 28px minmax(0, 1fr) 18px; align-items: center; gap: 12px; padding: 12px 14px; text-align: left; background: var(--white); border: 1px solid var(--rule-strong); border-radius: 12px; color: var(--ink); font: inherit; cursor: pointer; }
+.g-row:hover { border-color: var(--ink); }
+.g-row.done { background: var(--lamp-wash); border-color: #b5dccd; }
+.g-row-text { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.g-row .meta, .g-time { font-size: 13.5px; color: var(--muted); }
+.g-time { font-weight: 500; }
+.g-row .todo-mark { margin-top: 0; }
+.g-open { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; margin-top: 6px; border: 1px solid var(--lamp); background: var(--white); color: var(--lamp); border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; white-space: normal; text-align: left; }
+.guide-wrap { max-width: 640px; }
+.g-back { white-space: normal; }
+.g-title { font-size: 26px; line-height: 1.2; margin: 4px 0 10px; overflow-wrap: anywhere; }
+.g-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+.g-p { margin: 0 0 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.g-need { border: 1px solid var(--rule-strong); border-radius: 10px; background: var(--wash); padding: 14px 16px; margin: 6px 0 18px; display: grid; gap: 6px; }
+.g-rule { border: 1px solid #ecd49a; background: var(--warn-wash); border-radius: 12px; padding: 16px; margin: 6px 0 22px; }
+.g-rule h2 { font-size: 20px; margin-bottom: 6px; }
+.g-bullets { margin: 0 0 8px; padding-left: 22px; display: grid; gap: 8px; line-height: 1.5; overflow-wrap: anywhere; }
+.g-sec { margin-top: 28px; }
+.g-sec h2 { font-size: 20px; margin-bottom: 8px; }
+.g-sec h3, .g-dir-body h3 { font-size: 16px; margin: 16px 0 6px; }
+.g-steps { margin: 8px 0 0; padding: 0; list-style: none; counter-reset: gstep; display: grid; gap: 14px; }
+.g-steps > li { counter-increment: gstep; position: relative; padding-left: 44px; min-height: 32px; display: grid; gap: 8px; justify-items: start; }
+.g-steps > li::before { content: counter(gstep); position: absolute; left: 0; top: 0; width: 30px; height: 30px; border-radius: 50%; background: var(--ink); color: var(--white); display: grid; place-items: center; font-weight: 600; font-size: 14px; }
+.g-step-text { line-height: 1.5; padding-top: 3px; overflow-wrap: anywhere; max-width: 100%; }
+.g-btn { min-height: 44px; white-space: normal; text-align: left; max-width: 100%; }
+a.g-link { display: inline-flex; align-items: center; min-height: 44px; }
+.g-options { display: grid; gap: 18px; margin-top: 10px; }
+.g-option { border: 1px solid var(--rule-strong); border-radius: 12px; padding: 14px 14px 18px; background: var(--white); }
+.g-option h3 { margin-top: 0; }
+.g-progress { font-weight: 600; margin: 4px 0 8px; }
+.g-dirs { display: grid; gap: 10px; margin-top: 12px; }
+.g-bonus { margin: 22px 0 0; font-size: 16px; }
+.g-dir { border: 1px solid var(--rule-strong); border-radius: 12px; background: var(--white); }
+.g-dir.done { background: var(--lamp-wash); border-color: #b5dccd; }
+.g-dir > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px; font-weight: 600; }
+.g-dir > summary::-webkit-details-marker { display: none; }
+.g-dir > summary .todo-mark { margin-top: 0; flex: none; }
+.g-dir-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.g-dir[open] > summary svg:last-child { transform: rotate(90deg); }
+.g-dir-body { padding: 0 14px 16px; display: grid; gap: 10px; justify-items: start; }
+.g-dir-body .g-p, .g-dir-body .g-steps { max-width: 100%; }
+.g-access { border-left: 4px solid var(--info); background: var(--info-wash); padding: 10px 12px; border-radius: 6px; }
+.g-access.shared { border-left-color: var(--warn); background: var(--warn-wash); }
+.g-tick { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 16px; border: 2px solid var(--ink); border-radius: 10px; background: var(--white); font: inherit; font-weight: 600; cursor: pointer; margin-top: 8px; }
+.g-tick.on { border-color: var(--lamp); background: var(--lamp-wash); color: var(--lamp); }
+.g-after, .g-skip { margin-top: 24px; }
+.g-done { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--rule-strong); display: grid; gap: 14px; }
+.g-donebtn { min-height: 52px; font-size: 17px; width: 100%; }
+.g-stuck { display: grid; gap: 8px; justify-items: start; margin: 0; }
+.g-stuck .meta { color: var(--muted); font-size: 13.5px; }
+.g-video { margin: 4px 0 18px; display: grid; gap: 8px; }
+.g-video-play { width: 100%; aspect-ratio: 16 / 9; display: grid; place-content: center; justify-items: center; gap: 6px; border: 1px solid var(--rule-strong); border-radius: 12px; background: var(--ink); color: var(--white); font: inherit; font-weight: 600; cursor: pointer; padding: 12px; text-align: center; }
+.g-video-play .meta { color: #d5d8dd; font-weight: 400; font-size: 13.5px; }
+.g-video-frame { width: 100%; aspect-ratio: 16 / 9; border: 0; border-radius: 12px; background: #000; }
+/* owner side: the status list */
+.gs-list { list-style: none; margin: 0; padding: 0; }
+.gs-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.gs-row .gs-name { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
+.gs-sub { margin: 0 0 0 18px; }
+.gs-video { display: grid; gap: 8px; padding: 10px 0; max-width: 620px; }

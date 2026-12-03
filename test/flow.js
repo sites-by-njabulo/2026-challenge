@@ -1508,6 +1508,89 @@ async function wholeDatabaseText() {
         check('contracts: the print page wording has no dashes and never says cost', clean(printClient.buf.toString().replace(/<style[\s\S]*?<\/style>/g, '').replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ')), 1);
       }
 
+      // ---- setup guides ----
+      {
+        const Gd = require('../public/guides.js');
+        const gOf = (j, k) => j.guides.find((g) => g.key === k);
+        const dirKeys = Gd.DIRECTORY_KEYS, reqDirs = dirKeys.filter((k) => !Gd.isOptional(k));
+        r = await ca2('GET', '/api/portal');
+        check('guides: the client sees every guide and directory, none ticked, and no videos yet', r.status === 200 && r.json.guides.length === Gd.ALL_KEYS.length && r.json.guides.every((g) => g.done === false) && Object.keys(r.json.guide_videos).length === 0, r.json.guides);
+        const gTask = (j, key) => j.tasks.find((t) => t.guide === key);
+        check('guides: each guide has a to-do that opens it', ['gbp', 'search_console', 'analytics', 'citations', 'logins'].every((k) => !!gTask(r.json, k)) && gTask(r.json, 'logins').title === Gd.LOGINS_TODO_TITLE, r.json.tasks.map((t) => t.guide));
+        const gbpTask = gTask(r.json, 'gbp');
+        r = await ca2('POST', '/api/portal/tasks/' + gbpTask.id, { done: true });
+        check('guides: a guide to-do cannot be ticked from the list, only with Done in its guide', r.status === 409, r.status);
+        r = await ca2('POST', '/api/portal/guides/gbp', { done: true });
+        check('guides: Done on a guide ticks it and its to-do together', r.status === 200 && gOf(r.json, 'gbp').done === true && gTask(r.json, 'gbp').done === true, r.json);
+        check('guides: and the owner sees the tick with its date', (await own('GET', '/api/clients/' + A.client.id)).json.guides.find((g) => g.key === 'gbp').done_at > '2020', 1);
+        r = await ca2('POST', '/api/portal/guides/gbp', { done: false });
+        check('guides: Done can be undone, and the to-do goes back too', gOf(r.json, 'gbp').done === false && gTask(r.json, 'gbp').done === false, r.json);
+        check('guides: an unknown guide is 404', (await ca2('POST', '/api/portal/guides/nope', { done: true })).status === 404, 1);
+        check('guides: a missing done value is 400', (await ca2('POST', '/api/portal/guides/gbp', {})).status === 400, 1);
+        check('guides: a client id in the body changes nothing (the session decides)', (await ca2('POST', '/api/portal/guides/analytics', { done: true, client_id: B.client.id })).status === 200 && (await db.get('SELECT COUNT(*) AS n FROM client_guides WHERE client_id = ?', B.client.id)).n === 0, 1);
+        check('guides: the other client sees none of those ticks', (await cb('GET', '/api/portal')).json.guides.every((g) => g.done === false), 1);
+        await ca2('POST', '/api/portal/guides/analytics', { done: false });
+        // directories and the citations guide
+        r = await ca2('POST', '/api/portal/guides/citations', { done: true });
+        check('guides: citations cannot be finished while a directory is left', r.status === 409 && /to go/.test(r.json.error), r.json);
+        for (const k of reqDirs) r = await ca2('POST', '/api/portal/guides/' + k, { done: true });
+        check('guides: each directory is its own tick, and the bonus one is not needed', reqDirs.length === dirKeys.length - 1 && r.status === 200 && reqDirs.every((k) => gOf(r.json, k).done) && !gOf(r.json, 'cit_bbb').done, r.json);
+        r = await ca2('POST', '/api/portal/guides/citations', { done: true });
+        check('guides: with every required directory ticked, Done on citations works and ticks its to-do', r.status === 200 && gOf(r.json, 'citations').done && gTask(r.json, 'citations').done, r.json);
+        r = await ca2('POST', '/api/portal/guides/cit_yelp', { done: false });
+        check('guides: unticking one directory takes citations back to not done', !gOf(r.json, 'citations').done && !gTask(r.json, 'citations').done && !gOf(r.json, 'cit_yelp').done, r.json);
+        await ca2('POST', '/api/portal/guides/cit_yelp', { done: true });
+        // the owner's switches
+        r = await own('PATCH', '/api/clients/' + A.client.id + '/guides/cit_facebook', { enabled: false });
+        check('guides: the owner can switch one directory off for one client', r.status === 200 && r.json.guides.find((g) => g.key === 'cit_facebook').enabled === false, r.json);
+        r = await ca2('GET', '/api/portal');
+        check('guides: that client no longer sees it, and the other client still does', !r.json.guides.some((g) => g.key === 'cit_facebook') && (await cb('GET', '/api/portal')).json.guides.some((g) => g.key === 'cit_facebook'), r.json.guides.length);
+        check('guides: a switched off directory cannot be ticked by the client', (await ca2('POST', '/api/portal/guides/cit_facebook', { done: true })).status === 404, 1);
+        await ca2('POST', '/api/portal/guides/cit_facebook', { done: true });
+        check('guides: a switched off directory is not needed to finish citations', (await ca2('POST', '/api/portal/guides/citations', { done: true })).status === 200, 1);
+        r = await own('PATCH', '/api/clients/' + A.client.id + '/guides/gbp', { enabled: false });
+        r = await ca2('GET', '/api/portal');
+        check('guides: switching a guide off hides it and its to-do from the client, not from the owner', !r.json.guides.some((g) => g.key === 'gbp') && !gTask(r.json, 'gbp') && !!(await own('GET', '/api/clients/' + A.client.id)).json.tasks.find((t) => t.guide === 'gbp'), 1);
+        check('guides: the client cannot tick a guide that is off', (await ca2('POST', '/api/portal/guides/gbp', { done: true })).status === 404, 1);
+        await own('PATCH', '/api/clients/' + A.client.id + '/guides/gbp', { enabled: true });
+        check('guides: switching it on again brings it back', (await ca2('GET', '/api/portal')).json.guides.some((g) => g.key === 'gbp'), 1);
+        check('guides: a bad switch value is refused', (await own('PATCH', '/api/clients/' + A.client.id + '/guides/gbp', { enabled: 'yes' })).status === 400 && (await own('PATCH', '/api/clients/' + A.client.id + '/guides/nope', { enabled: false })).status === 404, 1);
+        for (const k of dirKeys) await own('PATCH', '/api/clients/' + A.client.id + '/guides/' + k, { enabled: false });
+        check('guides: with every directory off, the citations guide is hidden', !(await ca2('GET', '/api/portal')).json.guides.some((g) => g.key === 'citations'), 1);
+        for (const k of dirKeys) await own('PATCH', '/api/clients/' + A.client.id + '/guides/' + k, { enabled: true });
+        // owner only
+        leaked = [];
+        for (const [m, u, b] of [['PATCH', '/api/clients/' + A.client.id + '/guides/gbp', { enabled: false }], ['POST', '/api/clients/' + A.client.id + '/guides/todos'], ['PUT', '/api/guide-videos/gbp', { url: 'https://youtu.be/abcdefghijk' }]]) { const x = await ca2(m, u, b); if (x.status !== 403) leaked.push([u, x.status]); }
+        check('guides: a client cannot use the owner guide routes', leaked.length === 0 && (await own('GET', '/api/clients/' + A.client.id)).json.guides.find((g) => g.key === 'gbp').enabled === true, leaked);
+        check('guides: the owner session cannot tick for a client', (await own('POST', '/api/portal/guides/gbp', { done: true })).status === 403 && (await anon('POST', '/api/portal/guides/gbp', { done: true })).status === 401, 1);
+        // videos
+        r = await own('PUT', '/api/guide-videos/gbp', { url: 'https://vimeo.com/123', title: 'x' });
+        check('guides: a link that is not YouTube is refused', r.status === 400, r.json);
+        r = await own('PUT', '/api/guide-videos/gbp', { url: 'https://www.youtube.com/watch?v=abcdefghijk', title: 'Add us on Google' });
+        check('guides: the owner sets a video and the client sees it', r.status === 200 && (await ca2('GET', '/api/portal')).json.guide_videos.gbp.title === 'Add us on Google' && (await cb('GET', '/api/portal')).json.guide_videos.gbp.url.includes('abcdefghijk'), r.json);
+        check('guides: a video cannot go on a directory', (await own('PUT', '/api/guide-videos/cit_bing', { url: 'https://youtu.be/abcdefghijk' })).status === 404, 1);
+        r = await own('PUT', '/api/guide-videos/gbp', { url: '' });
+        check('guides: an empty link clears the video', Object.keys(r.json.guide_videos).length === 0 && Object.keys((await ca2('GET', '/api/portal')).json.guide_videos).length === 0, r.json);
+        await own('PATCH', '/api/clients/' + B.client.id + '/guides/cit_bbb', { enabled: false });
+        check('guides: B has a guide row of their own now', (await db.get('SELECT COUNT(*) AS n FROM client_guides WHERE client_id = ?', B.client.id)).n === 1, 1);
+        // an older client gets the setup to-dos added
+        const bAll = (await own('GET', '/api/clients/' + B.client.id)).json.tasks;
+        for (const t of bAll.filter((x) => x.guide && x.guide !== 'logins')) await own('DELETE', '/api/client-tasks/' + t.id);
+        await db.run("UPDATE client_tasks SET guide = NULL WHERE client_id = ? AND guide = 'logins'", B.client.id);
+        r = await own('POST', '/api/clients/' + B.client.id + '/guides/todos');
+        check('guides: the owner can add the setup to-dos to an older client, once', r.status === 200 && ['gbp', 'search_console', 'analytics', 'citations', 'logins'].every((k) => r.json.tasks.filter((t) => t.guide === k).length === 1), r.json.tasks.map((t) => t.guide));
+        r = await own('POST', '/api/clients/' + B.client.id + '/guides/todos');
+        check('guides: adding them twice changes nothing', r.json.tasks.filter((t) => t.guide).length === 5, 1);
+        // the words
+        const words = JSON.stringify([Gd.GUIDES, Gd.DIRECTORIES, Gd.TODOS]).replace(/\{email\}|\{first\}|\{last\}/g, 'x');
+        check('guides: no dashes anywhere in the guide text', !/[–—]/.test(words) && !/ - /.test(words), 1);
+        check('guides: never the words cost, simple or real', !/\b(cost|costs|simple|simply|real|really)\b/i.test(words), words.match(/\b(cost|costs|simple|simply|real|really)\b/i));
+        check('guides: the agency email is a Google account address and shows in the text', /@gmail\.com$/.test(Gd.AGENCY_EMAIL) && Gd.T('{email}') === Gd.AGENCY_EMAIL, Gd.AGENCY_EMAIL);
+        check('guides: every guide has a time, and the citations time grows with the directories', Gd.GUIDES.every((g) => g.directories || g.minutes > 0) && Gd.minutesOf(Gd.GUIDES.find((g) => g.directories), dirKeys) === Gd.MIN_PER_DIRECTORY * dirKeys.length, 1);
+        check('guides: the total time of the default list reads About 1 hour', Gd.fmtMinutes(Gd.GUIDES.reduce((n, g) => n + Gd.minutesOf(g, dirKeys), 0)) === 'About 1 hour', Gd.GUIDES.reduce((n, g) => n + Gd.minutesOf(g, dirKeys), 0));
+        check('guides: only YouTube links pass as a video', Gd.youtubeId('https://youtu.be/abcdefghijk') === 'abcdefghijk' && Gd.youtubeId('https://www.youtube.com/shorts/abcdefghijk') === 'abcdefghijk' && !Gd.youtubeId('https://evil.example/watch?v=abcdefghijk') && !Gd.youtubeId('javascript:alert(1)'), 1);
+      }
+
       // ---- disabling, deleting ----
       r = await own('POST', '/api/clients/' + A.client.id + '/disable');
       check('the owner can turn a client\'s access off', r.status === 200 && r.json.client.status === 'disabled', r.status);
@@ -1525,10 +1608,10 @@ async function wholeDatabaseText() {
       r = await login('/api/invite/accept', { token: t2, password: PWA3 });
       check('a new invite link lets an existing client set a new password', r.status === 200 && (await login('/api/client-login', { email: 'ana@rivera-plumbing.com', password: PWA2 })).status === 401, r.status);
       r = await own('DELETE', '/api/clients/' + B.client.id);
-      check('the owner can delete a client and everything of theirs goes too', r.status === 200 && (await db.get('SELECT COUNT(*) AS n FROM client_tasks WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM client_forms WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM sessions WHERE client_id = ?', B.client.id)).n === 0, r.status);
+      check('the owner can delete a client and everything of theirs goes too', r.status === 200 && (await db.get('SELECT COUNT(*) AS n FROM client_tasks WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM client_forms WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM sessions WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM client_guides WHERE client_id = ?', B.client.id)).n === 0, r.status);
       check('a deleted client\'s session is dead', (await cb('GET', '/api/portal')).status === 401, 1);
       check('deleting a client deletes their contracts too, and nobody else\'s', (await db.get('SELECT COUNT(*) AS n FROM contracts WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM contracts WHERE client_id = ?', A.client.id)).n >= 1, 1);
-      check('the new tables all have Row Level Security on', (await db.all("SELECT relname FROM pg_class WHERE relkind = 'r' AND relname LIKE 'client%' AND relrowsecurity")).length === 7, 1);
+      check('the new tables all have Row Level Security on', (await db.all("SELECT relname FROM pg_class WHERE relkind = 'r' AND relname LIKE 'client%' AND relrowsecurity")).length === 8, 1);
       await wipeThrottle();
     }
 

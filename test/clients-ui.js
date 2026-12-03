@@ -207,7 +207,89 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('back on the project page it says Agreement signed and the to-do is ticked', await cp.evaluate(() => /Agreement signed/.test(document.querySelector('#contract-signed').textContent) && !document.querySelector('#contract-banner') && document.querySelector('.todo-tick[aria-label="Sign your agreement"]').getAttribute('aria-checked') === 'true'), 1);
     check('the signed home page still shows no money, only the Deposit received tick', await cp.evaluate(() => !/\$|55881/.test(document.body.innerText) && !!document.querySelector('#deposit-tick')), 1);
     await cp.screenshot({ path: path.join(SHOTS, 'c16-portal-signed-phone.png'), fullPage: true });
+
+    /* ---------- client: the setup guides on a phone (390 wide) ---------- */
+    const noSide = () => cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+    const bigEnough = (sel) => cp.evaluate((s) => { const els = [...document.querySelectorAll(s)]; return els.length > 0 && els.every((e) => { const r = e.getBoundingClientRect(); return r.height >= 43.5 && r.left >= -0.5 && r.right <= window.innerWidth + 0.5; }); }, sel);
+    const cleanWords = () => cp.evaluate(() => { const t = document.body.innerText; return !/[–—]/.test(t) && !/\bcost/i.test(t) && !/\b(simple|simply|real|really)\b/i.test(t); });
+    const openGuide = async (key) => { await cp.evaluate((k) => document.querySelector('.g-row[data-guide="' + k + '"]').click(), key); await cp.waitForSelector('.guide-wrap #guide-done'); };
+    const backHome = async () => { await cp.click('#guide-back'); await cp.waitForSelector('#guides'); };
+    check('the home page has a What you need to do list with the total time and the no call line', await cp.evaluate(() => { const s = document.querySelector('#guides'); return !!s && /What you need to do/.test(s.textContent) && /About 1 hour/.test(s.querySelector('.count').textContent) && /No call needed, the guides show you each step/.test(s.textContent) && s.querySelectorAll('.g-row').length === 5; }), await cp.evaluate(() => (document.querySelector('#guides') || {}).textContent));
+    check('each guide row shows its own time and is a big tap target', await bigEnough('.g-row') && await cp.evaluate(() => [...document.querySelectorAll('.g-row')].every((r) => /\d+ minutes?|1 hour/.test(r.textContent))), 1);
+    check('guided to-dos link to their guide with a big button', await bigEnough('.g-open') && await cp.evaluate(() => document.querySelectorAll('.g-open').length === 5), 1);
+    check('the guide list does not scroll sideways and has clean words', await noSide() && await cleanWords(), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'g1-guides-home-phone.png'), fullPage: true });
+    // a to-do button opens its guide, the tick on a guided to-do does not tick it
+    await cp.evaluate(() => document.querySelector('.g-open[data-guide="gbp"]').click());
+    await cp.waitForSelector('.guide-wrap #guide-done');
+    check('the Open the guide button on a to-do opens that guide', await cp.evaluate(() => /Add us to your Google Business Profile/.test(document.querySelector('.g-title').textContent)), 1);
+    check('a guide shows a time, intro, numbered steps (one action each) and the agency email', await cp.evaluate(() => document.querySelectorAll('.g-steps > li').length >= 8 && /About 5 minutes/.test(document.querySelector('.g-meta').textContent) && /sitesbynjabulo@gmail\.com/.test(document.querySelector('.g-steps').textContent) && /Manager/.test(document.querySelector('.g-steps').textContent)), 1);
+    check('the guide ends with Done and a Stuck? Message Njabulo line', await cp.evaluate(() => /^Done$/.test(document.querySelector('#guide-done').textContent.trim()) && /Stuck\?/.test(document.querySelector('.g-stuck').textContent) && /Message Njabulo/.test(document.querySelector('#guide-stuck').textContent)), 1);
+    check('guide tap targets are 44 px or more and nothing runs off the screen', await bigEnough('.guide-wrap .g-btn, .guide-wrap .g-donebtn, .guide-wrap .g-back') && await noSide() && await cleanWords(), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'g2-guide-gbp-phone.png'), fullPage: true });
+    await cp.click('#guide-done');
+    await cp.waitForFunction(() => /Done\. Tap to undo/.test(document.querySelector('#guide-done').textContent));
+    check('Done is saved on the server and ticks the matching to-do', (await db.get("SELECT done FROM client_guides WHERE guide_key = 'gbp'")).done === 1 && (await db.get("SELECT done FROM client_tasks WHERE guide = 'gbp'")).done === 1, 1);
+    await backHome();
+    check('back on the list the guide shows Done and its to-do is ticked', await cp.evaluate(() => /Done/.test(document.querySelector('.g-row[data-guide="gbp"]').textContent) && /1 of 5 done/.test(document.querySelector('#guides-progress').textContent) && [...document.querySelectorAll('.todo-tick')].find((b) => b.getAttribute('aria-label') === 'Add us to your Google Business Profile').getAttribute('aria-checked') === 'true'), 1);
+    // search console: two ways to verify
+    await openGuide('search_console');
+    check('Search Console explains both verification ways in plain steps', await cp.evaluate(() => { const t = document.querySelector('.guide-wrap').textContent; return document.querySelectorAll('.g-option').length === 2 && /HTML tag/.test(t) && /TXT record/.test(t) && /Full/.test(t) && /Users and permissions/.test(t) && /one short line of code/.test(t); }), 1);
+    check('and fits the phone', await noSide() && await bigEnough('.guide-wrap .g-btn') && await cleanWords(), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'g3-guide-search-console-phone.png'), fullPage: true });
+    await backHome();
+    // analytics: the measurement id message button
+    await openGuide('analytics');
+    check('Analytics asks for the Measurement ID and to be added as Editor', await cp.evaluate(() => /Measurement ID/.test(document.body.textContent) && /Editor/.test(document.body.textContent) && /Account access management/.test(document.body.textContent)), 1);
+    await cp.evaluate(() => [...document.querySelectorAll('.g-btn')].find((b) => /Write the message/.test(b.textContent)).click());
+    await cp.waitForSelector('#p-msg');
+    check('Write the message goes to the Messages box with the words ready', await cp.evaluate(() => /^My Google Analytics Measurement ID is:/.test(document.querySelector('#p-msg').value) && document.activeElement === document.querySelector('#p-msg')), await cp.evaluate(() => document.querySelector('#p-msg').value));
+    await cp.$eval('#p-msg', (e) => { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    // citations: each directory its own tick with progress
+    await openGuide('citations');
+    check('Citations explains what a citation is, the one rule, and has 7 directories', await cp.evaluate(() => /A citation is any website that lists your business name, address and phone number/.test(document.body.textContent) && /exactly the same as they are on your Google Business Profile/.test(document.querySelector('#guide-rule').textContent) && document.querySelectorAll('details.g-dir').length === 7), 1);
+    check('progress starts at 0 of 6 and Done is off with a hint', await cp.evaluate(() => /^0 of 6 done$/.test(document.querySelector('#dir-progress').textContent.trim()) && document.querySelector('#guide-done').hasAttribute('disabled') && /Tick every directory first\. 6 to go/.test(document.querySelector('#guide-done-hint').textContent)), 1);
+    check('the directory rows are big tap targets', await bigEnough('details.g-dir > summary'), 1);
+    await cp.evaluate(() => document.querySelector('#dir-cit_apple summary').click());
+    check('a directory says where to go, what to type and how we get access (Apple: add a team member, Company Manager)', await cp.evaluate(() => { const b = document.querySelector('#dir-cit_apple'); return /Open Apple Business Connect/.test(b.textContent) && /Team/.test(b.textContent) && /Company Manager/.test(b.textContent) && /sitesbynjabulo@gmail\.com/.test(b.textContent); }), 1);
+    await cp.evaluate(() => { document.querySelector('#dir-cit_yellowpages summary').click(); document.querySelector('#dir-cit_bbb summary').click(); document.querySelector('#dir-cit_bing summary').click(); });
+    check('Yellow Pages says plainly there is no add-user option, BBB says nothing to send us, Bing explains Manage users', await cp.evaluate(() => /No add-user option here/.test(document.querySelector('#dir-cit_yellowpages').textContent) && /Nothing to send us/.test(document.querySelector('#dir-cit_bbb').textContent) && /Manage users/.test(document.querySelector('#dir-cit_bing').textContent) && /Bonus/.test(document.querySelector('#dir-cit_bbb summary').textContent)), 1);
+    check('open directories fit the phone and every tick button is big', await noSide() && await bigEnough('.g-tick') && await cleanWords(), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'g4-guide-citations-phone.png'), fullPage: true });
+    const tickDir = async (k) => { await cp.evaluate((key) => { const d = document.getElementById('dir-' + key); if (!d.open) d.querySelector('summary').click(); }, k); await cp.evaluate((key) => document.querySelector('.g-tick[data-dir="' + key + '"]').click(), k); await cp.waitForFunction((key) => document.querySelector('.g-tick[data-dir="' + key + '"]').getAttribute('aria-pressed') === 'true', {}, k); };
+    await tickDir('cit_bing'); await tickDir('cit_apple'); await tickDir('cit_yelp');
+    check('ticking directories shows 3 of 6 and saves each one', await cp.evaluate(() => /^3 of 6 done$/.test(document.querySelector('#dir-progress').textContent.trim())) && (await db.get("SELECT COUNT(*) AS n FROM client_guides WHERE guide_key LIKE 'cit_%' AND done = 1")).n === 3, 1);
+    await tickDir('cit_bbb');
+    check('the bonus directory does not move the required progress', await cp.evaluate(() => /^3 of 6 done$/.test(document.querySelector('#dir-progress').textContent.trim()) && document.querySelector('#guide-done').hasAttribute('disabled')), 1);
+    await tickDir('cit_facebook'); await tickDir('cit_yellowpages'); await tickDir('cit_foursquare');
+    check('with all 6 ticked Done turns on', await cp.evaluate(() => /^6 of 6 done$/.test(document.querySelector('#dir-progress').textContent.trim()) && !document.querySelector('#guide-done').hasAttribute('disabled')), 1);
+    await cp.click('#guide-done');
+    await cp.waitForFunction(() => /Done\. Tap to undo/.test(document.querySelector('#guide-done').textContent));
+    check('Done on citations is saved and ticks its to-do', (await db.get("SELECT done FROM client_tasks WHERE guide = 'citations'")).done === 1, 1);
+    await backHome();
+    check('the list shows citations with its directory count', await cp.evaluate(() => /6 of 6 directories/.test(document.querySelector('.g-row[data-guide="citations"]').textContent)), 1);
+    // the safe login note, then Stuck
+    await openGuide('logins');
+    check('the safe login guide says never type a password in a message and how to share', await cp.evaluate(() => /Never type a password in a message here/.test(document.body.textContent) && /password manager/.test(document.body.textContent) && /Registrar/.test(document.body.textContent) && !/\b(on a call|phone call|book a call|read it to us)\b/i.test(document.querySelector('.guide-wrap').textContent)), 1);
+    check('and fits the phone', await noSide() && await bigEnough('.guide-wrap .g-btn, .guide-wrap .g-donebtn') && await cleanWords(), 1);
+    await cp.click('#guide-stuck');
+    await cp.waitForSelector('#p-msg');
+    check('Stuck? Message Njabulo goes to the Messages box and names the guide', await cp.evaluate(() => /I am stuck on this guide: Send us a login the safe way/.test(document.querySelector('#p-msg').value)), await cp.evaluate(() => document.querySelector('#p-msg').value));
+    await cp.$eval('#p-msg', (e) => { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    // a video the owner sets shows as click to play
+    await page.evaluate(async () => { await fetch('/api/guide-videos/gbp', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=abcdefghijk', title: 'Add us on Google in 2 minutes' }) }); });
+    await cp.reload({ waitUntil: 'domcontentloaded' });
+    await cp.waitForSelector('#guides');
+    await openGuide('gbp');
+    check('a guide video shows as a big play tile with a YouTube link', await cp.evaluate(() => { const v = document.querySelector('#guide-video'); return !!v && /Add us on Google in 2 minutes/.test(v.textContent) && v.querySelector('a[href="https://www.youtube.com/watch?v=abcdefghijk"]') && !v.querySelector('iframe') && v.querySelector('.g-video-play').getBoundingClientRect().height >= 43.5; }), 1);
+    await cp.click('.g-video-play');
+    check('tapping it plays in the page through the no-cookie YouTube player', await cp.evaluate(() => { const f = document.querySelector('#guide-video iframe'); return !!f && f.src.startsWith('https://www.youtube-nocookie.com/embed/abcdefghijk'); }), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'g5-guide-video-phone.png'), fullPage: true });
+    await page.evaluate(async () => { await fetch('/api/guide-videos/gbp', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: '' }) }); });
+    await backHome();
+    check('the whole guides area has no dashes and never says cost', await cleanWords(), 1);
     await cp.setViewport({ width: 360, height: 760 });
+    check('and nothing scrolls sideways at 360 wide', await noSide(), 1);
 
     // separation in the browser
     await cp.goto(BASE + '/#/clients', { waitUntil: 'domcontentloaded' });
@@ -233,6 +315,22 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.screenshot({ path: path.join(SHOTS, 'c9-owner-answers.png'), fullPage: true });
     check('there is a Copy all answers button and a reopen button', await page.evaluate(() => !!document.querySelector('#copy-answers') && [...document.querySelectorAll('button')].some((b) => /Let the client edit again/.test(b.textContent))), 1);
     check('the owner sees the client message', await page.evaluate(() => /logo is in my Drive/.test(document.querySelector('.thread').textContent)), 1);
+    check('the owner sees which guides the client ticked, with a switch for each guide and directory', await page.evaluate(() => { const l = document.querySelector('#guide-status'); return !!l && l.querySelectorAll('input[data-guide-switch]').length === 12 && /Done/.test(l.querySelector('.gs-row[data-guide="gbp"]').textContent) && /Done/.test(l.querySelector('.gs-row[data-guide="citations"]').textContent) && /6 of 6 directories ticked/.test(l.textContent) && /Not done yet/.test(l.querySelector('.gs-row[data-guide="analytics"]').textContent); }), await page.evaluate(() => (document.querySelector('#guide-status') || {}).textContent));
+    await page.screenshot({ path: path.join(SHOTS, 'g6-owner-guides.png'), fullPage: true });
+    await page.evaluate(() => document.querySelector('input[data-guide-switch="cit_facebook"]').click());
+    await page.waitForFunction(() => /Off/.test(document.querySelector('.gs-row[data-guide="cit_facebook"]').textContent));
+    check('the owner switches Facebook off for this client and it is saved', (await db.get("SELECT enabled FROM client_guides WHERE guide_key = 'cit_facebook'")).enabled === 0 && await page.evaluate(() => /5 of 5 directories ticked/.test(document.querySelector('#guide-status').textContent)), 1);
+    await cp.reload({ waitUntil: 'domcontentloaded' });
+    await cp.waitForSelector('#guides');
+    await openGuide('citations');
+    check('that client now sees 6 directories and no Facebook', await cp.evaluate(() => document.querySelectorAll('details.g-dir').length === 6 && !document.querySelector('#dir-cit_facebook') && /^5 of 5 done$/.test(document.querySelector('#dir-progress').textContent.trim())), 1);
+    await backHome();
+    await page.evaluate(() => document.querySelector('input[data-guide-switch="cit_facebook"]').click());
+    await page.waitForFunction(() => !/Off/.test(document.querySelector('.gs-row[data-guide="cit_facebook"]').textContent));
+    check('the owner has a place to set a video for each guide', await page.evaluate(() => document.querySelectorAll('input[id^="gv-url-"]').length === 5), 1);
+    await page.evaluate(() => { const i = document.querySelector('#gv-url-analytics'); i.value = 'https://youtu.be/abcdefghijk'; document.querySelector('#gv-title-analytics').value = 'Set up Analytics'; document.querySelector('#gv-save-analytics').click(); });
+    await sleep(500);
+    check('and saving one stores it for every client, clearing it removes it', (await db.get("SELECT COUNT(*) AS n FROM settings WHERE key = 'guide_video_analytics'")).n === 1 && await page.evaluate(async () => { await fetch('/api/guide-videos/analytics', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: '' }) }); return true; }) && (await db.get("SELECT COUNT(*) AS n FROM settings WHERE key = 'guide_video_analytics'")).n === 0, 1);
     for (const w of [390, 360]) {
       await page.setViewport({ width: w, height: 800 });
       await sleep(150);

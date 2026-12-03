@@ -11,6 +11,7 @@
 const crypto = require('node:crypto');
 const Form = require('../public/onboarding-form.js');
 const Contract = require('../public/contract-text.js');
+const Guides = require('../public/guides.js');
 
 const INVITE_DAYS = 7;
 const MAX_MESSAGES = 1000, MAX_LINKS = 100, MAX_TASKS = 300, MAX_STAGES = 20, MAX_UPDATES = 500;
@@ -29,8 +30,9 @@ const DEFAULT_CLIENT_TASKS = [
   { title: 'Send photos of your work, your team and your trucks', detail: 'Your own photos work better than stock photos. Add a folder link under Links and files.' },
   { title: 'List the services you offer', detail: 'Include the ones you want more of. The business questions have a place for this.' },
   { title: 'List the areas you serve', detail: 'The cities and towns you want jobs in.' },
-  { title: 'Tell us where your web address is registered', detail: 'This is the company you pay for yourbusiness.com, like GoDaddy or Namecheap. Do not send passwords in a message. We will show you a safe way to give us access.' },
+  { title: Guides.LOGINS_TODO_TITLE, detail: 'This is the company you pay for yourbusiness.com, like GoDaddy or Namecheap. Do not send passwords in a message. Open the guide to see the safe way to give us access.', guide: 'logins' },
   { title: 'Send your Google Business Profile link', detail: 'This is your listing on Google Maps. Skip this if you do not have one yet.' },
+  ...Guides.TODOS.map((t) => ({ title: t.title, detail: t.detail, guide: t.guide })),
   { title: 'Approve the design', detail: 'We will tell you here when it is ready to look at.' },
   { title: 'Approve the final website', detail: 'We will tell you here when it is ready to look at.' },
 ];
@@ -94,7 +96,8 @@ function register(A) {
   }
   const bool = (r, ...ks) => { for (const k of ks) r[k] = !!r[k]; return r; };
   const stageRows = (id) => db.all('SELECT id, position, name, description, status, start_date, due_date, done_date FROM client_stages WHERE client_id = ? ORDER BY position, id', id);
-  const taskRows = (id, clientOnly) => db.all(`SELECT id, position, assignee, title, detail, due_date, done, done_at, client_visible FROM client_tasks WHERE client_id = ?${clientOnly ? " AND (assignee = 'client' OR client_visible = 1)" : ''} ORDER BY position, id`, id)
+  /* a to-do that opens a setup guide is hidden from the client while the owner has that guide switched off */
+  const taskRows = (id, clientOnly) => db.all(`SELECT id, position, assignee, title, detail, due_date, done, done_at, client_visible, guide FROM client_tasks WHERE client_id = ?${clientOnly ? " AND (assignee = 'client' OR client_visible = 1) AND (guide IS NULL OR guide NOT IN (SELECT guide_key FROM client_guides WHERE client_id = ? AND enabled = 0))" : ''} ORDER BY position, id`, ...(clientOnly ? [id, id] : [id]))
     .then((rows) => rows.map((r) => bool(r, 'done', 'client_visible')));
   const updateRows = (id) => db.all('SELECT id, body, created_at FROM client_updates WHERE client_id = ? ORDER BY created_at DESC, id DESC LIMIT ?', id, MAX_UPDATES);
   const messageRows = (id) => db.all('SELECT id, from_role, body, created_at, owner_read_at, client_read_at FROM (SELECT * FROM client_messages WHERE client_id = ? ORDER BY created_at DESC, id DESC LIMIT 300) m ORDER BY created_at, id', id);
@@ -105,6 +108,29 @@ function register(A) {
     let answers = {}; try { answers = JSON.parse(r.answers) || {}; } catch (e) { answers = {}; }
     return { status: r.status, answers, submitted_at: r.submitted_at, reopened_at: r.reopened_at, updated_at: r.updated_at };
   }
+
+  /* ---------- setup guides: one row per client and key, a missing row means "on, not done" ---------- */
+  async function guideState(id) {
+    const rows = await db.all('SELECT guide_key, enabled, done, done_at FROM client_guides WHERE client_id = ?', id);
+    const by = new Map(rows.map((r) => [r.guide_key, r]));
+    const out = Guides.ALL_KEYS.map((k) => { const r = by.get(k); return { key: k, enabled: r ? !!r.enabled : true, done: r ? !!r.done : false, done_at: r && r.done ? r.done_at : null, hidden: false }; });
+    const dirsOn = out.filter((g) => Guides.isDirectory(g.key) && g.enabled).length;
+    const cit = out.find((g) => g.key === 'citations');
+    if (!dirsOn) cit.hidden = true; // every directory is switched off, so nothing is left to do in that guide
+    return out;
+  }
+  const guideKey = (c) => { const k = String(c.params.key || ''); if (!Guides.isKey(k)) throw new HttpError(404, 'Guide not found'); return k; };
+  const videoKey = (k) => 'guide_video_' + k;
+  async function guideVideos() {
+    const rows = await db.all("SELECT key, value FROM settings WHERE key LIKE 'guide_video_%'");
+    const out = {};
+    for (const r of rows) { try { const v = JSON.parse(r.value); const k = r.key.slice('guide_video_'.length); if (Guides.GUIDE_KEYS.includes(k) && Guides.youtubeId(v.url)) out[k] = { url: v.url, title: v.title || '' }; } catch (e) { /* ignore a broken row */ } }
+    return out;
+  }
+  /* The to-do that goes with a guide ticks and unticks with it. */
+  const syncGuideTask = (id, key, done) => db.run("UPDATE client_tasks SET done = ?, done_at = ? WHERE client_id = ? AND assignee = 'client' AND guide = ?", done ? 1 : 0, done ? nowIso() : null, id, key);
+  const setGuideDone = (id, key, done) => db.run(`INSERT INTO client_guides(client_id, guide_key, done, done_at) VALUES(?,?,?,?)
+    ON CONFLICT(client_id, guide_key) DO UPDATE SET done = excluded.done, done_at = excluded.done_at`, id, key, done ? 1 : 0, done ? nowIso() : null);
 
   /* ---------- creating the default checklist ---------- */
   async function applyTemplate(id, startDate) {
@@ -117,7 +143,7 @@ function register(A) {
       await db.run('INSERT INTO client_stages(client_id, position, name, description, status, start_date, due_date) VALUES(?,?,?,?,?,?,?)', id, i + 1, s.name, s.description, i === 0 ? 'current' : 'upcoming', from, to);
     }
     let p = 0;
-    for (const x of DEFAULT_CLIENT_TASKS) await db.run('INSERT INTO client_tasks(client_id, position, assignee, title, detail, created_at) VALUES(?,?,?,?,?,?)', id, ++p, 'client', x.title, x.detail, t);
+    for (const x of DEFAULT_CLIENT_TASKS) await db.run('INSERT INTO client_tasks(client_id, position, assignee, title, detail, guide, created_at) VALUES(?,?,?,?,?,?,?)', id, ++p, 'client', x.title, x.detail, x.guide || null, t);
     for (const x of DEFAULT_OWNER_TASKS) await db.run('INSERT INTO client_tasks(client_id, position, assignee, title, detail, created_at) VALUES(?,?,?,?,?,?)', id, ++p, 'owner', x.title, null, t);
     await db.run('INSERT INTO client_forms(client_id, answers, status, updated_at) VALUES(?,?,?,?)', id, '{}', 'draft', t);
   }
@@ -212,8 +238,8 @@ function register(A) {
   route('GET', '/api/clients/:id', async (c) => {
     const id = idParam(c);
     const r = await loadClient(id);
-    const [stages, tasks, updates, messages, links, form] = await Promise.all([stageRows(id), taskRows(id, false), updateRows(id), messageRows(id), linkRows(id), formOf(id)]);
-    return { client: ownerClient(r), stages, tasks, updates, messages, links, form, unread: messages.filter((m) => m.from_role === 'client' && !m.owner_read_at).length };
+    const [stages, tasks, updates, messages, links, form, guides, guide_videos] = await Promise.all([stageRows(id), taskRows(id, false), updateRows(id), messageRows(id), linkRows(id), formOf(id), guideState(id), guideVideos()]);
+    return { client: ownerClient(r), stages, tasks, updates, messages, links, form, guides, guide_videos, unread: messages.filter((m) => m.from_role === 'client' && !m.owner_read_at).length };
   });
 
   route('PATCH', '/api/clients/:id', async (c) => {
@@ -409,6 +435,40 @@ function register(A) {
     return { links: await linkRows(r.client_id) };
   });
 
+  /* ---- setup guides, owner side: switch one on or off for this client, add the guide to-dos to an older client, set a video ---- */
+  route('PATCH', '/api/clients/:id/guides/:key', async (c) => {
+    const id = idParam(c), key = guideKey(c);
+    await loadClient(id);
+    if (typeof c.body.enabled !== 'boolean') throw bad('Say whether the guide is on or off.');
+    await db.run('INSERT INTO client_guides(client_id, guide_key, enabled) VALUES(?,?,?) ON CONFLICT(client_id, guide_key) DO UPDATE SET enabled = excluded.enabled', id, key, c.body.enabled ? 1 : 0);
+    return { guides: await guideState(id), tasks: await taskRows(id, false) };
+  });
+  route('POST', '/api/clients/:id/guides/todos', async (c) => {
+    const id = idParam(c);
+    await loadClient(id);
+    await db.run("UPDATE client_tasks SET guide = ? WHERE client_id = ? AND assignee = 'client' AND guide IS NULL AND title = ?", 'logins', id, Guides.LOGINS_TODO_TITLE);
+    const n = await db.get('SELECT COUNT(*) AS n, COALESCE(MAX(position), 0) AS p FROM client_tasks WHERE client_id = ?', id);
+    let p = n.p;
+    for (const x of Guides.TODOS) {
+      if (await db.get('SELECT id FROM client_tasks WHERE client_id = ? AND guide = ?', id, x.guide)) continue;
+      const st = (await guideState(id)).find((g) => g.key === x.guide);
+      await db.run("INSERT INTO client_tasks(client_id, position, assignee, title, detail, guide, done, done_at, created_at) VALUES(?,?,?,?,?,?,?,?,?)", id, ++p, 'client', x.title, x.detail, x.guide, st.done ? 1 : 0, st.done ? st.done_at : null, nowIso());
+    }
+    return { tasks: await taskRows(id, false) };
+  });
+  /* A video for a guide is the same for every client, so it is kept in settings, not per client. An empty link clears it. */
+  route('PUT', '/api/guide-videos/:key', async (c) => {
+    const key = guideKey(c);
+    if (!Guides.GUIDE_KEYS.includes(key)) throw new HttpError(404, 'Guide not found');
+    const url = String(c.body.url || '').trim();
+    if (!url) await db.run('DELETE FROM settings WHERE key = ?', videoKey(key));
+    else {
+      if (url.length > 300 || !Guides.youtubeId(url)) throw bad('Enter a YouTube link, like https://www.youtube.com/watch?v=abcdefghijk');
+      await db.run('INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', videoKey(key), JSON.stringify({ url, title: text(c.body.title, 120, 'Video title') || '' }));
+    }
+    return { guide_videos: await guideVideos() };
+  });
+
   /* ---- the onboarding form, owner side: answers come with the client (GET /api/clients/:id); the owner can let the client edit again ---- */
   route('POST', '/api/clients/:id/form/reopen', async (c) => {
     const id = idParam(c);
@@ -427,7 +487,7 @@ function register(A) {
   P('GET', '/api/portal', async (c) => {
     const id = me(c);
     const r = await loadClient(id);
-    const [stages, tasks, updates, messages, links, form, ct] = await Promise.all([stageRows(id), taskRows(id, true), updateRows(id), messageRows(id), linkRows(id), formOf(id),
+    const [stages, tasks, updates, messages, links, form, guides, guide_videos, ct] = await Promise.all([stageRows(id), taskRows(id, true), updateRows(id), messageRows(id), linkRows(id), formOf(id), guideState(id), guideVideos(),
       db.get("SELECT id, status, signed_at FROM contracts WHERE client_id = ? AND status IN ('sent', 'signed')", id)]);
     return {
       // note what is left out on purpose: price, package, notes, invite and password fields, and the deposit date and note
@@ -435,6 +495,7 @@ function register(A) {
       stages, tasks, updates,
       messages: messages.map((m) => ({ id: m.id, from_role: m.from_role, body: m.body, created_at: m.created_at, unread: m.from_role === 'owner' && !m.client_read_at })),
       links, form,
+      guides: guides.filter((g) => g.enabled && !g.hidden).map((g) => ({ key: g.key, done: g.done })), guide_videos,
       // the agreement: only that one exists for them and is sent or signed (the text itself comes from /api/portal/contract). The deposit is just a yes or no.
       contract: ct ? { id: Number(ct.id), status: ct.status, signed_at: ct.signed_at } : null,
       deposit: { received: !!r.deposit_received },
@@ -445,9 +506,30 @@ function register(A) {
     const done = !!c.body.done;
     const own = await db.get("SELECT title FROM client_tasks WHERE id = ? AND client_id = ? AND assignee = 'client'", idParam(c), id);
     if (own && own.title === Contract.SIGN_TASK_TITLE) throw new HttpError(409, 'This one ticks itself when you sign your agreement.');
+    const guided = await db.get("SELECT guide FROM client_tasks WHERE id = ? AND client_id = ? AND assignee = 'client' AND guide IS NOT NULL", idParam(c), id);
+    if (guided) throw new HttpError(409, 'This one ticks when you press Done at the end of its guide.');
     const r = await db.run("UPDATE client_tasks SET done = ?, done_at = ? WHERE id = ? AND client_id = ? AND assignee = 'client'", done ? 1 : 0, done ? nowIso() : null, idParam(c), id);
     if (!r.changes) throw new HttpError(404, 'Task not found');
     return { tasks: await taskRows(id, true) };
+  });
+  /* Done on a setup guide, or a tick on one directory. The client id comes from the session only, and a guide the owner switched off does not exist for them. */
+  P('POST', '/api/portal/guides/:key', async (c) => {
+    const id = me(c), key = guideKey(c);
+    if (typeof c.body.done !== 'boolean') throw bad('Say whether it is done.');
+    const done = c.body.done;
+    const all = await guideState(id);
+    const g = all.find((x) => x.key === key);
+    if (!g.enabled || g.hidden) throw new HttpError(404, 'Guide not found');
+    if (Guides.isDirectory(key) && !all.find((x) => x.key === 'citations').enabled) throw new HttpError(404, 'Guide not found');
+    if (key === 'citations' && done) {
+      const left = all.filter((x) => Guides.isDirectory(x.key) && x.enabled && !Guides.isOptional(x.key) && !x.done).length;
+      if (left) throw new HttpError(409, 'Tick every directory first. ' + left + ' to go.');
+    }
+    await setGuideDone(id, key, done);
+    if (Guides.isDirectory(key)) {
+      if (!done && all.find((x) => x.key === 'citations').done) { await setGuideDone(id, 'citations', false); await syncGuideTask(id, 'citations', false); }
+    } else await syncGuideTask(id, key, done);
+    return { guides: (await guideState(id)).filter((x) => x.enabled && !x.hidden).map((x) => ({ key: x.key, done: x.done })), tasks: await taskRows(id, true) };
   });
   P('POST', '/api/portal/messages', async (c) => {
     const id = me(c);

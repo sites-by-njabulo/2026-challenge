@@ -5,6 +5,7 @@ import { renderFormEditor, renderAnswers } from './onboarding.js';
 import './onboarding-form.js';
 import './contract-text.js';
 import { renderContractScreen, fmtSigned } from './contract-view.js';
+import { guidesSection, renderGuideScreen } from './guides-view.js';
 const F = window.OnboardingForm;
 const CT = window.ContractText; // CT.CONTRACT_AFTER_FORM decides the order of Step 1 and Step 2
 
@@ -38,8 +39,8 @@ export async function renderInvite(root, token, onDone) {
 export async function renderPortal(root, ctx) {
   let data = await api('GET', '/api/portal');
   const firstVisit = data.form.status === 'draft' && !Object.keys(data.form.answers).length;
-  let view = firstVisit && CT.CONTRACT_AFTER_FORM ? 'form' : 'home'; // 'form' | 'home' | 'answers' | 'contract'
-  let justSubmitted = false, msgDraft = '', stopForm = null;
+  let view = firstVisit && CT.CONTRACT_AFTER_FORM ? 'form' : 'home'; // 'form' | 'home' | 'answers' | 'contract' | 'guide'
+  let justSubmitted = false, msgDraft = '', stopForm = null, guideKey = null, openDir = null;
   const shell = h('div', { class: 'portal' });
   root.replaceChildren(shell);
 
@@ -120,10 +121,12 @@ export async function renderPortal(root, ctx) {
       mine.length ? h('ul', { class: 'ledger' }, ...sorted.map((t) => h('li', { class: 'row nolamp todo-row' + (t.done ? ' done' : '') },
         h('button', { class: 'todo-tick', type: 'button', role: 'checkbox', 'aria-checked': String(t.done), 'aria-label': t.title, onclick: () => run(async () => {
           if (t.title === CT.SIGN_TASK_TITLE) { view = 'contract'; draw(true); return; } // this one ticks itself when they sign
+          if (t.guide) { openGuide(t.guide); return; } // these tick when they press Done at the end of the guide
           t.done = !t.done; keepScroll(draw);
           try { data.tasks = (await api('POST', '/api/portal/tasks/' + t.id, { done: t.done })).tasks; } catch (e) { t.done = !t.done; throw e; } finally { keepScroll(draw); }
         }) }, t.done ? icon('check', 22) : null),
-        h('div', { class: 'who' }, h('div', { class: 'todo-title' }, t.title), t.detail ? h('div', { class: 'meta' }, t.detail) : null, t.due_date && !t.done ? h('div', { class: 'meta' }, 'Please do this by ' + fmtDay(t.due_date)) : null)))) : h('div', { class: 'empty' }, 'Nothing for you to do right now.'));
+        h('div', { class: 'who' }, h('div', { class: 'todo-title' }, t.title), t.detail ? h('div', { class: 'meta' }, t.detail) : null, t.due_date && !t.done ? h('div', { class: 'meta' }, 'Please do this by ' + fmtDay(t.due_date)) : null,
+          t.guide ? h('button', { class: 'g-open', type: 'button', 'data-guide': t.guide, onclick: () => openGuide(t.guide) }, t.done ? 'Open the guide again' : 'Open the guide', icon('chevR', 16)) : null)))) : h('div', { class: 'empty' }, 'Nothing for you to do right now.'));
   }
   function timeline() {
     return section('timeline', 'Your timeline', null,
@@ -184,11 +187,19 @@ export async function renderPortal(root, ctx) {
       h('div', null, h('button', { class: 'btn ghost', type: 'button', onclick: ctx.logout }, icon('out', 18), 'Log out'))));
   }
 
+  /* ----- setup guides ----- */
+  function openGuide(key) { guideKey = key; openDir = null; view = 'guide'; draw(true); }
+  function backFromGuide(scrollTo) {
+    view = 'home'; draw(true);
+    const el = scrollTo && document.getElementById(scrollTo);
+    if (el) { el.scrollIntoView({ block: 'start' }); const box = el.querySelector('textarea'); if (box) box.focus({ preventScroll: true }); }
+  }
+
   /* ----- screens ----- */
   function drawHome() {
     shell.replaceChildren(header(), h('main', { class: 'p-main' },
       h('h1', { class: 'p-hello' }, 'Hello, ' + firstName(data.client.name)),
-      thanks(), ...(CT.CONTRACT_AFTER_FORM ? [formBanner(), contractBanner()] : [contractBanner(), formBanner()]), statusCard(), depositTick(), todoList(), timeline(), ourWork(), updates(), messages(), links(), answersCard(), account()));
+      thanks(), ...(CT.CONTRACT_AFTER_FORM ? [formBanner(), contractBanner()] : [contractBanner(), formBanner()]), statusCard(), depositTick(), todoList(), guidesSection(data, openGuide, section), timeline(), ourWork(), updates(), messages(), links(), answersCard(), account()));
     if (data.messages.some((m) => m.unread)) api('POST', '/api/portal/read').then(() => { data.messages.forEach((m) => { m.unread = false; }); }).catch(() => {});
   }
   function drawForm() {
@@ -210,6 +221,17 @@ export async function renderPortal(root, ctx) {
       changed: async () => { data = await api('GET', '/api/portal'); },
     });
   }
+  function drawGuide() {
+    const host = h('div', { class: 'guide-wrap' });
+    shell.replaceChildren(header(), h('main', { class: 'p-main' }, host));
+    renderGuideScreen(host, data, {
+      key: guideKey, back: () => { backFromGuide(); window.scrollTo(0, 0); },
+      stuck: (g) => { msgDraft = (msgDraft ? msgDraft + ' ' : '') + 'I am stuck on this guide: ' + g.title + '. '; backFromGuide('messages'); },
+      write: (text) => { msgDraft = (msgDraft ? msgDraft + ' ' : '') + text; backFromGuide('messages'); },
+      rerender: (dir) => { const y = window.scrollY; openDir = dir && dir.startsWith('cit_') ? dir : null; draw(); window.scrollTo(0, y); },
+      openDir,
+    });
+  }
   function drawAnswers() {
     shell.replaceChildren(header(), h('main', { class: 'p-main' }, h('p', null, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { view = 'home'; draw(true); } }, icon('chevL', 16), 'Back to my project')),
       h('h1', null, 'Your answers'), h('p', { class: 'muted', style: 'margin:6px 0 20px' }, 'You sent these on ' + fmtWhen(data.form.submitted_at) + '. To change something, send us a message.'), renderAnswers(data.form.answers)));
@@ -217,7 +239,7 @@ export async function renderPortal(root, ctx) {
   function draw(top) {
     if (stopForm) { stopForm(); stopForm = null; }
     if (view === 'form' && data.form.status === 'submitted') view = 'home';
-    if (view === 'form') drawForm(); else if (view === 'answers') drawAnswers(); else if (view === 'contract') drawContract(); else drawHome();
+    if (view === 'form') drawForm(); else if (view === 'answers') drawAnswers(); else if (view === 'contract') drawContract(); else if (view === 'guide') drawGuide(); else drawHome();
     document.title = data.client.business_name + ' · Your project';
     if (top) window.scrollTo(0, 0);
   }
