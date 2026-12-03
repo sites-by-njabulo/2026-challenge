@@ -14,7 +14,7 @@ function dialsMeter(value, target) {
 const tiles = (items) => h('div', { class: 'tiles' }, ...items.map(([n, l, sub]) => h('div', { class: 'tile' }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, l), sub ? h('div', { class: 'hint', style: 'margin-top:2px' }, sub) : null)));
 const COUNTERS = [
   ['calls', 'Calls made', 'phone', 'Every call you logged on a lead counts here by itself.'],
-  ['reached', 'Contacts reached', 'phone', 'Someone picked up and spoke to you, a gatekeeper included. A voicemail does not count.'],
+  ['reached', 'Contacts reached', 'phone', 'Someone picked up, a gatekeeper or a hang-up included. A voicemail does not count.'],
   ['owner', 'Owner conversations', 'chat', 'You talked to the owner or the person who decides.'],
   ['good', 'Good conversations', 'check', 'It went well: they asked for info or booked.'],
 ];
