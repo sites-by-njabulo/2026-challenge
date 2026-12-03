@@ -557,8 +557,8 @@ async function callsData(now, period, readyLimit, laterLimit) {
   const cands = (await db.all(LEAD_LIST_SQL + ` WHERE ${CALL_ELIGIBLE} AND (l.next_followup IS NULL OR l.next_followup <= ?)`, today)).map((r) => leadLite(r, now, s, true));
   // best owner odds first (HIGH, MEDIUM, LOW, none), and inside each group the same order as before
   const ready = cands.filter((l) => l.window.ok).sort((a, b) => oddsRank(a.owner_odds) - oddsRank(b.owner_odds) || a.window.minsLeft - b.window.minsLeft || a.id - b.id);
-  const slim = ({ rank_info, website, ...rest }) => rest; // the rows below the fold do not open the panel
-  const later = cands.filter((l) => !l.window.ok && !l.window.unknown).sort((a, b) => a.window.minsUntilOpen - b.window.minsUntilOpen || a.id - b.id).map(slim);
+  const slim = ({ rank_info, website, ...rest }) => rest; // the no-timezone rows do not open the panel
+  const later = cands.filter((l) => !l.window.ok && !l.window.unknown).sort((a, b) => a.window.minsUntilOpen - b.window.minsUntilOpen || a.id - b.id);
   const noTz = cands.filter((l) => l.window.unknown).map(slim);
 
   const per = ['today', 'week', 'month'].includes(period) ? period : 'today';

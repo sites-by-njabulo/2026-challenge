@@ -1,5 +1,5 @@
 import { h, Lib, icon, api, toast, fmtDay, pct, debounce, autoRefresh } from './ui.js';
-import { queueRow, closedRow, noTzRow } from './rows.js';
+import { queueRow, noTzRow } from './rows.js';
 
 const PAGE = 20;
 const ui = { tab: 'queue', period: 'today', day: null, limit: PAGE, laterLimit: 30, laterOpen: true };
@@ -48,7 +48,7 @@ export async function renderCalls(view) {
       q.ready_total > q.ready.length ? h('div', { style: 'padding-top:20px' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { ui.limit += PAGE; load(); } }, 'Show ' + Math.min(PAGE, q.ready_total - q.ready.length) + ' more')) : null));
     if (q.later_total) {
       const det = h('details', { class: 'fold section', ontoggle: () => { ui.laterOpen = det.open; } }, h('summary', null, h('span', null, 'Outside calling hours'), h('span', { class: 'count mono' }, q.later_total)),
-        h('div', { class: 'fold-body' }, h('ul', { class: 'ledger' }, ...q.later.map((l) => closedRow(l, now, data.window))),
+        h('div', { class: 'fold-body' }, h('ul', { class: 'ledger' }, ...q.later.map((l) => queueRow(l, now, data.window, ctx))),
           q.later_total > q.later.length ? h('div', { style: 'padding-top:20px' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { ui.laterLimit += 50; load(); } }, 'Show ' + Math.min(50, q.later_total - q.later.length) + ' more (' + (q.later_total - q.later.length) + ' left)')) : null));
       if (ui.laterOpen) det.open = true;
       out.push(det);
