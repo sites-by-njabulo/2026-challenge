@@ -79,6 +79,8 @@ main { min-width: 0; padding: 28px 36px 80px; max-width: 1240px; width: 100%; }
   .page-head { margin-bottom: 24px; }
   .topbar { display: flex; align-items: center; justify-content: space-between; margin: -4px 0 14px; gap: 10px; }
   .topbar .brand { padding: 0; }
+  .topbar .brand { white-space: nowrap; flex: none; }
+  .topbar .actions { flex-wrap: nowrap; flex: none; gap: 6px; }
   .btn.desk-only, .desk-only { display: none !important; }
 }
 
@@ -780,3 +782,6 @@ a.g-link { display: inline-flex; align-items: center; min-height: 44px; }
 .gs-row .gs-name { flex: 1; min-width: 200px; overflow-wrap: anywhere; }
 .gs-sub { margin: 0 0 0 18px; }
 .gs-video { display: grid; gap: 8px; padding: 10px 0; max-width: 620px; }
+
+/* phones: Log out is an icon only so brand, gear, Log out and Add lead fit on one row (2026-12-03) */
+@media (max-width: 460px) { #logout-top .lbl { display: none; } #logout-top { padding: 0; min-width: 44px; justify-content: center; } }

@@ -79,7 +79,7 @@ function renderShell() {
     h('div', { class: 'rail-foot' }, h('a', { class: 'footlink', href: '#/settings', dataset: { nav: 'settings' } }, icon('settings', 18), 'Settings'), h('button', { class: 'btn', type: 'button', onclick: () => addLead() }, icon('plus', 18), 'Add lead'),
       h('button', { class: 'btn ghost sm', type: 'button', id: 'logout-rail', onclick: logout }, icon('out', 16), 'Log out')));
   const main = h('main', { id: 'view', tabindex: '-1' },
-    h('div', { class: 'topbar' }, brand(), h('div', { class: 'actions' }, h('a', { class: 'iconbtn', href: '#/settings', 'aria-label': 'Settings' }, icon('gear', 22)), h('button', { class: 'btn ghost sm', type: 'button', id: 'logout-top', onclick: logout }, icon('out', 16), 'Log out'), h('button', { class: 'btn sm', type: 'button', onclick: () => addLead() }, icon('plus', 16), 'Add lead'))),
+    h('div', { class: 'topbar' }, brand(), h('div', { class: 'actions' }, h('a', { class: 'iconbtn', href: '#/settings', 'aria-label': 'Settings' }, icon('gear', 22)), h('button', { class: 'btn ghost sm', type: 'button', id: 'logout-top', 'aria-label': 'Log out', onclick: logout }, icon('out', 16), h('span', { class: 'lbl' }, 'Log out')), h('button', { class: 'btn sm', type: 'button', onclick: () => addLead() }, icon('plus', 16), 'Add lead'))),
     h('div', { id: 'page' }));
   root.replaceChildren(h('div', { id: 'app' }, rail, main));
 }
