@@ -18,3 +18,6 @@ scripts/zapmail-snapshot-*.json
 # lead and ranking data built from his own scrapes stays on his machine
 scripts/rank-data/
 scripts/build-rank-data.js
+
+# the owner login for scripts/onboard-client.js (Claude onboarding)
+scripts/.onboard.env

@@ -12,6 +12,7 @@ const crypto = require('node:crypto');
 const C = require('../public/contract-text.js');
 const Template = require('./contract-template.js');
 const Print = require('./contract-print.js');
+const Form = require('../public/onboarding-form.js');
 
 const COLS = 'id, client_id, title, body, version, status, sent_at, signed_at, signed_name, signed_ip_hash, signed_user_agent, body_hash, voided_at, created_at, updated_at';
 
@@ -153,6 +154,28 @@ function register(A) {
     const keys = Object.keys(sets);
     if (keys.length) await db.run(`UPDATE clients SET ${keys.map((k) => k + ' = ?').join(', ')}, updated_at = ? WHERE id = ?`, ...keys.map((k) => sets[k]), nowIso(), id);
     return { deposit: depositView(await loadClient(id)) };
+  });
+
+  /* Owner pre-fill of the onboarding form (used by scripts/onboard-client.js, so Claude can fill in what the discovery call already answered).
+     It only fills questions that are still empty: an answer the client typed is never replaced. Refused once the client has sent the form. */
+  route('POST', '/api/clients/:id/form/prefill', async (c) => {
+    const id = idParam(c);
+    await loadClient(id);
+    const row = await db.get('SELECT answers, status FROM client_forms WHERE client_id = ?', id);
+    if (row && row.status === 'submitted') throw new HttpError(409, 'The client already sent their answers, so nothing was filled in.');
+    let have = {}; try { have = (row && JSON.parse(row.answers)) || {}; } catch (e) { have = {}; }
+    const given = Form.cleanAnswers(c.body.answers);
+    const merged = { ...have }, filled = new Set(), kept = new Set();
+    for (const k of Object.keys(given)) {
+      const qid = k.replace(/__alt$/, '');
+      if (Form.isAnswered(Form.QUESTIONS[qid], have)) kept.add(qid);
+      else { merged[k] = given[k]; filled.add(qid); }
+    }
+    if (filled.size) {
+      await db.run(`INSERT INTO client_forms(client_id, answers, status, updated_at) VALUES(?,?,'draft',?)
+        ON CONFLICT(client_id) DO UPDATE SET answers = excluded.answers, updated_at = excluded.updated_at WHERE client_forms.status <> 'submitted'`, id, JSON.stringify(Form.cleanAnswers(merged)), nowIso());
+    }
+    return { filled: [...filled], kept: [...kept].filter((q) => !filled.has(q)) };
   });
 
   /* print view for the owner: the current contract, or one named version with ?contract=ID */
