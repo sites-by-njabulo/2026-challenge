@@ -43,10 +43,13 @@ const input_ = (msg) => new Stop(EXIT.INPUT, msg);
 /* ===================================================================== the JSON the script takes */
 const KEYS = ['client_id', 'business_name', 'contact_name', 'email', 'phone', 'website', 'address', 'city', 'state', 'services', 'top_services', 'service_areas',
   'package', 'price', 'deposit_amount', 'deposit_paid', 'deposit_note', 'start_date', 'timeline', 'pages', 'working_on', 'site_phone', 'site_email',
-  'scope_items', 'extra_deliverables', 'exclusions', 'unusual', 'contract', 'form_answers', 'call_notes', 'todos', 'send_contract'];
+  'scope_items', 'extra_deliverables', 'exclusions', 'unusual', 'contract', 'form_answers', 'call_notes', 'todos', 'send_contract',
+  'delay_fee_per_day', 'delay_grace_days', 'pause_free_days', 'restart_fee', 'pause_close_days'];
 const CONTRACT_KEYS = ['clauses', 'new_clauses', 'payment'];
 const CLAUSE_WORDS = { parties: 'Parties', purpose: 'Purpose', scope: 'Scope of Work', responsibilities: 'Client Responsibilities', exclusions: 'What Is Not Included',
-  domain_hosting: 'Domain And Hosting', support: 'Post-Launch Support', timeline: 'Timeline', payment: 'Payment Terms', agreement: 'Agreement' };
+  domain_hosting: 'Domain And Hosting', support: 'Post-Launch Support', timeline: 'Timeline', pausing: 'Pausing the Project', payment: 'Payment Terms', agreement: 'Agreement' };
+/* Optional deal fields that change the delay and pause numbers (defaults: TERMS in src/contract-template.js). deal field -> TERMS key, and whether it must be a whole number */
+const TERM_FIELDS = { delay_fee_per_day: ['delay_fee', false], delay_grace_days: ['delay_grace_days', true], pause_free_days: ['pause_free_days', true], restart_fee: ['restart_fee', false], pause_close_days: ['pause_close_days', true] };
 const NOTES_START = '[Onboarding profile. Written by the onboard script and replaced each time it runs. Your own notes outside this block stay.]';
 const NOTES_END = '[End of onboarding profile]';
 
@@ -103,6 +106,11 @@ function validate(i, need) {
   if (i.start_date != null && !(isStr(i.start_date) && validDate(i.start_date))) errors.push('"start_date" must be a date like 2026-12-07.');
   if (i.deposit_paid != null && typeof i.deposit_paid !== 'boolean') errors.push('"deposit_paid" must be true or false.');
   if (i.send_contract != null && typeof i.send_contract !== 'boolean') errors.push('"send_contract" must be true or false.');
+  for (const [k, [, whole]] of Object.entries(TERM_FIELDS)) {
+    if (i[k] == null) continue;
+    if (!(typeof i[k] === 'number' && Number.isFinite(i[k]) && i[k] >= 0 && i[k] <= (whole ? 365 : 1e6) && (!whole || Number.isInteger(i[k])))) errors.push('"' + k + '" must be ' + (whole ? 'a whole number of days (0 to 365)' : 'a number in US dollars, like 25 (no $ sign)') + '.');
+    else if (k !== 'delay_grace_days' && k !== 'delay_fee_per_day' && k !== 'restart_fee' && i[k] === 0) errors.push('"' + k + '" cannot be 0.');
+  }
   for (const k of ['services', 'top_services', 'service_areas', 'scope_items', 'extra_deliverables', 'exclusions', 'unusual', 'call_notes']) strList(i[k], '"' + k + '"', errors);
 
   const p = i.pages;
@@ -293,6 +301,7 @@ function buildContract(baseBody, i) {
   const fillRes = fillBlanks(baseBody, i);
   const base = parseBody(fillRes.body);
   const p = clone(base);
+  applyTerms(p, i);
   const price = typeof i.price === 'number' ? i.price : null;
 
   // payment
@@ -341,6 +350,28 @@ function buildContract(baseBody, i) {
   }
   const body = serialize(p);
   return { body, changes: diffClauses(base, p), filled: fillRes.filled, blanks: C.blanks(body) };
+}
+
+/* A custom deal's delay and pause numbers: the default sentence lines of Timeline And Delays and Pausing the Project are swapped for the same
+   lines with the deal's numbers. Untouched when the file has none of the five fields. */
+function termOverrides(i) {
+  const t = {};
+  for (const [k, [key]] of Object.entries(TERM_FIELDS)) if (typeof i[k] === 'number') t[key] = i[k];
+  return t;
+}
+function applyTerms(p, i) {
+  const t = termOverrides(i);
+  if (!Object.keys(t).length) return;
+  const was = Template.termClauseLines(), now = Template.termClauseLines(t);
+  for (const title of Object.keys(was)) {
+    const cl = p.clauses.find((c) => titleOf(c.heading).toLowerCase() === title.toLowerCase());
+    if (!cl) throw input_('The template has no "' + title + '" clause, so the delay and pause numbers cannot be placed. Edit the clause by hand with contract.clauses.');
+    was[title].forEach((line, n) => {
+      const at = cl.lines.indexOf(line);
+      if (at < 0) throw input_('The "' + title + '" clause no longer has the standard delay and pause line this script looks for ("' + line.slice(0, 60) + '..."). Edit it by hand with contract.clauses.');
+      cl.lines[at] = now[title][n];
+    });
+  }
 }
 
 function diffClauses(base, fin) {
@@ -419,6 +450,7 @@ function notesBlock(i, pf) {
   add('Package', i.package); add('Price', typeof i.price === 'number' ? money(i.price) + ' once off' : null);
   if (typeof i.price === 'number') add('Deposit', (typeof i.deposit_amount === 'number' ? money(i.deposit_amount) : money(i.price / 2)) + (i.deposit_paid ? ' (paid)' : ' (not marked paid yet)'));
   add('Start date', i.start_date); add('Timeline', i.timeline);
+  if (Object.keys(termOverrides(i)).length) add('Delay and pause terms (custom)', Object.entries(termOverrides(i)).map(([k, v]) => k.replace(/_/g, ' ') + ' ' + v).join(', '));
   if (pf && pf.total != null) add('Pages', pf.total + ' in all (1 home, ' + (pf.service == null ? '?' : pf.service) + ' service, ' + (pf.supporting == null ? '?' : pf.supporting) + ' supporting, 3 legal)');
   add('Custom scope', i.scope_items); add('Extra deliverables', i.extra_deliverables); add('Exclusions agreed', i.exclusions); add('Unusual terms agreed', i.unusual);
   if (i.call_notes && i.call_notes.length) { L.push('From the discovery call:'); i.call_notes.forEach((n) => L.push('- ' + n)); }
