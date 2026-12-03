@@ -49,10 +49,10 @@ function renderAuth(me) {
       else if (client) await api('POST', '/api/client-login', { email: em, password: pw.value });
       else await api('POST', '/api/login', { password: pw.value });
       await boot();
-    } catch (ex) { err.textContent = ex.message + (!setup && !client && ex.status === 401 ? ' If you are a client, type your email above.' : ''); btn.removeAttribute('disabled'); pw.select(); }
+    } catch (ex) { err.textContent = ex.message + (!setup && !client && ex.status === 401 ? ' If you are a client, type your email above.' : '') + (!setup && client && ex.status === 401 ? ' First time? You choose your password through the invite link we sent you, not here. Lost it? Ask Njabulo for a new one.' : ''); btn.removeAttribute('disabled'); pw.select(); }
   } }, brand(),
   h('h1', { style: 'font-size:22px' }, setup ? 'Set a password' : 'Sign in'),
-  setup ? null : h('p', { class: 'muted' }, 'Clients: use the email we invited and your password. Owner: leave the email empty.'),
+  setup ? null : h('p', { class: 'muted' }, 'Clients: use your email and password. First time here? Open the invite link we sent you to choose your password. Owner: leave the email empty.'),
   setup ? h('p', { class: 'muted' }, 'First time here. Choose a password of 8 or more characters. Your leads are saved in your own database. Type the setup code you added in Vercel (SETUP_TOKEN) so only you can do this step.') : null,
   /* a hidden user name lets phone password managers save and fill the password for this site (setup only, sign in has the email box) */
   setup ? h('input', { class: 'sr-only', type: 'text', name: 'username', autocomplete: 'username', value: 'lead-tracker', tabindex: '-1', 'aria-hidden': 'true' }) : null,
