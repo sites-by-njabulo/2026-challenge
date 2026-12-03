@@ -3,7 +3,10 @@
 import { h, icon, api, toast, autoRefresh, fmtDay } from './ui.js';
 import { renderFormEditor, renderAnswers } from './onboarding.js';
 import './onboarding-form.js';
+import './contract-text.js';
+import { renderContractScreen, fmtSigned } from './contract-view.js';
 const F = window.OnboardingForm;
+const CT = window.ContractText; // CT.CONTRACT_AFTER_FORM decides the order of Step 1 and Step 2
 
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || 'there';
 const fmtWhen = (iso) => { try { return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
@@ -35,7 +38,7 @@ export async function renderInvite(root, token, onDone) {
 export async function renderPortal(root, ctx) {
   let data = await api('GET', '/api/portal');
   const firstVisit = data.form.status === 'draft' && !Object.keys(data.form.answers).length;
-  let view = firstVisit ? 'form' : 'home'; // 'form' | 'home' | 'answers'
+  let view = firstVisit && CT.CONTRACT_AFTER_FORM ? 'form' : 'home'; // 'form' | 'home' | 'answers' | 'contract'
   let justSubmitted = false, msgDraft = '', stopForm = null;
   const shell = h('div', { class: 'portal' });
   root.replaceChildren(shell);
@@ -55,18 +58,39 @@ export async function renderPortal(root, ctx) {
     const started = prog.filter((p) => p.answered > 0).length;
     const idx = Math.max(0, prog.findIndex((p) => p.answered < p.total));
     return h('div', { class: 'p-step', id: 'form-banner' },
-      h('div', { class: 'p-step-tag' }, f.reopened_at ? 'We opened your answers again' : 'Step 1'),
+      h('div', { class: 'p-step-tag' }, f.reopened_at ? 'We opened your answers again' : 'Step ' + CT.STEP_FORM),
       h('h2', null, 'Answer the business questions'),
       h('p', null, f.reopened_at ? 'You can change your answers now. Send them again when you are done.' : 'It takes about 15 minutes. You can stop and come back. Your answers save as you go.'),
       h('div', { class: 'bar done thin', 'aria-hidden': 'true' }, h('i', { style: 'width:' + Math.round((started / F.SECTIONS.length) * 100) + '%' })),
       h('p', { class: 'hint' }, started + ' of ' + F.SECTIONS.length + ' sections started'),
       h('button', { class: 'btn lampbtn', type: 'button', id: 'start-form', onclick: () => { view = 'form'; draw(true); } }, started ? 'Continue the questions' : 'Start the questions', icon('chevR', 18)));
   }
+  /* The agreement: a banner while it waits for a signature, a calm line once it is signed. Nothing at all until the owner has sent one. */
+  function contractBanner() {
+    const k = data.contract;
+    if (!k) return null;
+    if (k.status === 'signed') {
+      return h('div', { class: 'p-signed', id: 'contract-signed' }, h('span', { class: 'todo-mark on', 'aria-hidden': 'true' }, icon('check', 18)),
+        h('div', { class: 'who' }, h('strong', null, 'Agreement signed'), h('div', { class: 'meta' }, 'You signed on ' + fmtSigned(k.signed_at))),
+        h('button', { class: 'btn ghost sm', type: 'button', id: 'open-contract', onclick: () => { view = 'contract'; draw(true); } }, 'Read or download'));
+    }
+    const early = !CT.CONTRACT_AFTER_FORM ? false : data.form.status !== 'submitted';
+    return h('div', { class: 'p-step', id: 'contract-banner' },
+      h('div', { class: 'p-step-tag' }, 'Step ' + CT.STEP_CONTRACT),
+      h('h2', null, 'Sign your agreement'),
+      h('p', null, early ? 'Your agreement is ready. You can read it now, and sign it whenever you are ready.' : 'Read your agreement, then sign it by typing your name. It takes about 3 minutes.'),
+      h('button', { class: 'btn lampbtn', type: 'button', id: 'open-contract', onclick: () => { view = 'contract'; draw(true); } }, 'Read and sign', icon('chevR', 18)));
+  }
+  function depositTick() {
+    if (!data.deposit || !data.deposit.received) return null;
+    return h('div', { class: 'p-deposit', id: 'deposit-tick' }, h('span', { class: 'todo-mark on', 'aria-hidden': 'true' }, icon('check', 18)), h('strong', null, 'Deposit received'));
+  }
   function thanks() {
     if (!justSubmitted) return null;
     const cur = data.stages.find((s) => s.status === 'current');
     return h('div', { class: 'callout', id: 'thanks' }, h('h2', null, 'Thank you. Here is what happens next'),
       h('ol', { class: 'next-list' },
+        data.contract && data.contract.status === 'sent' ? h('li', null, 'Read and sign your agreement. It is the banner just below.') : null,
         h('li', null, 'We read your answers and plan your website.'),
         cur ? h('li', null, 'Your project is now in the ' + cur.name + ' stage. See the timeline below.') : null,
         h('li', null, 'When something is ready for you to look at, we post it under Updates and send a message here.'),
@@ -95,6 +119,7 @@ export async function renderPortal(root, ctx) {
     return section('todo', 'Your to-do list', open ? open + ' to do' : 'All done',
       mine.length ? h('ul', { class: 'ledger' }, ...sorted.map((t) => h('li', { class: 'row nolamp todo-row' + (t.done ? ' done' : '') },
         h('button', { class: 'todo-tick', type: 'button', role: 'checkbox', 'aria-checked': String(t.done), 'aria-label': t.title, onclick: () => run(async () => {
+          if (t.title === CT.SIGN_TASK_TITLE) { view = 'contract'; draw(true); return; } // this one ticks itself when they sign
           t.done = !t.done; keepScroll(draw);
           try { data.tasks = (await api('POST', '/api/portal/tasks/' + t.id, { done: t.done })).tasks; } catch (e) { t.done = !t.done; throw e; } finally { keepScroll(draw); }
         }) }, t.done ? icon('check', 22) : null),
@@ -163,11 +188,11 @@ export async function renderPortal(root, ctx) {
   function drawHome() {
     shell.replaceChildren(header(), h('main', { class: 'p-main' },
       h('h1', { class: 'p-hello' }, 'Hello, ' + firstName(data.client.name)),
-      thanks(), formBanner(), statusCard(), todoList(), timeline(), ourWork(), updates(), messages(), links(), answersCard(), account()));
+      thanks(), ...(CT.CONTRACT_AFTER_FORM ? [formBanner(), contractBanner()] : [contractBanner(), formBanner()]), statusCard(), depositTick(), todoList(), timeline(), ourWork(), updates(), messages(), links(), answersCard(), account()));
     if (data.messages.some((m) => m.unread)) api('POST', '/api/portal/read').then(() => { data.messages.forEach((m) => { m.unread = false; }); }).catch(() => {});
   }
   function drawForm() {
-    const welcome = !Object.keys(data.form.answers).length && !data.form.reopened_at ? { title: 'Welcome, ' + firstName(data.client.name) + '.', text: 'Your project starts here. Step 1 is the business questions below. It takes about 15 minutes, and you can stop and come back, your answers save as you go.' } : null;
+    const welcome = !Object.keys(data.form.answers).length && !data.form.reopened_at ? { title: 'Welcome, ' + firstName(data.client.name) + '.', text: 'Your project starts here. Step ' + CT.STEP_FORM + ' is the business questions below. It takes about 15 minutes, and you can stop and come back, your answers save as you go.' } : null;
     const host = h('div', { class: 'form-wrap' });
     shell.replaceChildren(header(), h('main', { class: 'p-main' }, host));
     stopForm = renderFormEditor(host, {
@@ -177,6 +202,14 @@ export async function renderPortal(root, ctx) {
       onExit: () => { view = 'home'; draw(true); toast('Saved. Come back any time.'); },
     });
   }
+  function drawContract() {
+    const host = h('div', { class: 'contract-wrap' });
+    shell.replaceChildren(header(), h('main', { class: 'p-main' }, host));
+    renderContractScreen(host, {
+      back: () => { view = 'home'; draw(true); },
+      changed: async () => { data = await api('GET', '/api/portal'); },
+    });
+  }
   function drawAnswers() {
     shell.replaceChildren(header(), h('main', { class: 'p-main' }, h('p', null, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { view = 'home'; draw(true); } }, icon('chevL', 16), 'Back to my project')),
       h('h1', null, 'Your answers'), h('p', { class: 'muted', style: 'margin:6px 0 20px' }, 'You sent these on ' + fmtWhen(data.form.submitted_at) + '. To change something, send us a message.'), renderAnswers(data.form.answers)));
@@ -184,7 +217,7 @@ export async function renderPortal(root, ctx) {
   function draw(top) {
     if (stopForm) { stopForm(); stopForm = null; }
     if (view === 'form' && data.form.status === 'submitted') view = 'home';
-    if (view === 'form') drawForm(); else if (view === 'answers') drawAnswers(); else drawHome();
+    if (view === 'form') drawForm(); else if (view === 'answers') drawAnswers(); else if (view === 'contract') drawContract(); else drawHome();
     document.title = data.client.business_name + ' · Your project';
     if (top) window.scrollTo(0, 0);
   }

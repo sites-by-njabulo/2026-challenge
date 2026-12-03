@@ -492,6 +492,34 @@ dialog.peek { width: min(560px, calc(100vw - 24px)); }
 .p-timeline .tl .note { font-size: 14.5px; }
 .p-main .fold { margin-top: 44px; }
 
+/* ---------- agreement (portal and owner) ---------- */
+.p-signed, .p-deposit { display: flex; align-items: center; gap: 12px; border: 1px solid #b5dccd; background: var(--lamp-wash); border-radius: 12px; padding: 12px 16px; margin-bottom: 18px; }
+.p-signed .who { flex: 1; min-width: 0; }
+.p-signed .meta { color: var(--muted); font-size: 13.5px; }
+.p-signed .todo-mark, .p-deposit .todo-mark { flex: none; margin-top: 0; }
+.p-deposit { margin: 18px 0 0; }
+.contract-body { max-width: 640px; font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+.contract-body p { margin: 0 0 12px; }
+.contract-body .ct-h { font-size: 18px; margin: 28px 0 10px; letter-spacing: -0.01em; }
+.contract-body .ct-list { margin: 0 0 12px; padding-left: 22px; display: grid; gap: 8px; }
+.ct-title { font-size: 26px; margin: 4px 0 8px; overflow-wrap: anywhere; }
+.ct-lead { margin-bottom: 18px; }
+.ct-meta { display: grid; gap: 8px; margin: 0 0 8px; padding: 14px 16px; border: 1px solid var(--rule-strong); border-radius: 10px; background: var(--wash); }
+.ct-meta div { display: flex; gap: 8px; flex-wrap: wrap; }
+.ct-meta dt { color: var(--muted); font-size: 13.5px; min-width: 110px; }
+.ct-meta dd { margin: 0; font-weight: 600; }
+.ct-sign { margin-top: 36px; max-width: 640px; border: 1px solid #b5dccd; background: var(--lamp-wash); border-radius: 12px; padding: 18px; display: grid; gap: 14px; }
+.ct-sign h2 { font-size: 20px; }
+.ct-signed { margin-top: 36px; max-width: 640px; }
+textarea.input.ct-owner-text { font: 14px/1.55 var(--mono); min-height: 420px; resize: vertical; }
+.ct-text-read { max-width: 760px; padding: 4px 0; }
+.ct-blank { display: inline-block; background: var(--warn-wash); border: 1px solid #ecd49a; border-radius: 4px; padding: 0 4px; font-weight: 600; }
+.ct-switch { display: inline-flex; align-items: center; gap: 12px; min-height: 44px; background: none; border: 0; padding: 0; font-weight: 500; }
+.ct-switch .track { width: 46px; height: 26px; border-radius: 13px; background: var(--rule-strong); position: relative; flex: none; transition: background-color .15s; }
+.ct-switch .track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: var(--white); transition: transform .15s; }
+.ct-switch[aria-checked="true"] .track { background: var(--lamp); }
+.ct-switch[aria-checked="true"] .track::after { transform: translateX(20px); }
+
 /* ---------- onboarding form ---------- */
 .form-wrap { padding-bottom: 24px; }
 .welcome { background: var(--lamp-wash); border: 1px solid #b5dccd; border-radius: 12px; padding: 18px; margin-bottom: 20px; display: grid; gap: 8px; }

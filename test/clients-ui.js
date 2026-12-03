@@ -96,6 +96,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // after reload the client has answers, so the project page with the banner comes first
     check('after a reload the draft is kept and the project page shows a Continue button', await cp.evaluate(() => /Continue the questions/.test(document.body.textContent)), await cp.evaluate(() => document.body.textContent.slice(0, 300)));
     await cp.screenshot({ path: path.join(SHOTS, 'c4-portal-before-form.png'), fullPage: true });
+
+    /* ---------- owner: write and send the agreement, mark the deposit (the client has NOT sent the form yet) ---------- */
+    await page.waitForSelector('#ct-create');
+    check('the owner client page has an Agreement and deposit section with a Create button', await page.evaluate(() => /Agreement and deposit/.test(document.body.textContent) && !!document.querySelector('#deposit-switch') && /Create contract from the template/.test(document.querySelector('#ct-create').textContent)), 1);
+    await page.click('#ct-create');
+    await page.waitForSelector('#ct-body');
+    check('creating from the template fills in the client and shows what is left to fill in', await page.evaluate(() => { const v = document.querySelector('#ct-body').value; return /Rivera Plumbing/.test(v) && /Ana Rivera/.test(v) && /\$1,000/.test(v) && /\$500/.test(v) && /7 December 2026/.test(v) && /parts are\s+still to fill in/.test(document.querySelector('#ct-blanks').textContent) && document.querySelector('#ct-send').hasAttribute('disabled'); }), await page.evaluate(() => document.querySelector('#ct-blanks').textContent));
+    await page.screenshot({ path: path.join(SHOTS, 'c11-owner-contract-draft.png'), fullPage: true });
+    await page.evaluate(() => { const ta = document.querySelector('#ct-body'); ta.value = ta.value.replace(/\[FILL IN[^\]]*\]/g, (m) => (/package/.test(m) ? 'Starter' : /timeline/.test(m) ? '2 weeks' : '8')); ta.dispatchEvent(new Event('input', { bubbles: true })); });
+    check('filling the blanks turns the Send button on', await page.evaluate(() => !document.querySelector('#ct-send').hasAttribute('disabled') && /No blanks left/.test(document.querySelector('#ct-blanks').textContent)), 1);
+    await page.click('#ct-send');
+    await page.waitForSelector('dialog[open]');
+    await page.evaluate(() => [...document.querySelectorAll('dialog[open] button')].find((b) => /Send to client/.test(b.textContent)).click());
+    await page.waitForSelector('#ct-withdraw');
+    check('after sending the owner sees Sent, a Void button and the print link', await page.evaluate(() => /Sent, waiting for signature/.test(document.body.textContent) && !!document.querySelector('#ct-void') && !!document.querySelector('#ct-print')), 1);
+    check('and the new Sign your agreement to-do shows in the client\'s to-dos', await page.waitForFunction(() => /Sign your agreement/.test(document.body.textContent), { timeout: 5000 }).then(() => true, () => false), 1);
+    await page.click('#deposit-switch');
+    await page.waitForFunction(() => document.querySelector('#deposit-switch').getAttribute('aria-checked') === 'true');
+    await page.type('#deposit-note', 'Paid by card on the call, ref 55881');
+    await page.click('#deposit-save');
+    await sleep(400);
+    check('the owner marks the deposit received and keeps a private note', (await db.get('SELECT deposit_received, deposit_note FROM clients LIMIT 1')).deposit_received === 1 && /55881/.test((await db.get('SELECT deposit_note FROM clients LIMIT 1')).deposit_note), 1);
+    await page.screenshot({ path: path.join(SHOTS, 'c12-owner-contract-sent.png'), fullPage: true });
+
+    /* ---------- client: the Step 2 banner sits BELOW the form banner while the form is not sent ---------- */
+    await cp.setViewport({ width: 390, height: 800 });
+    await cp.reload({ waitUntil: 'domcontentloaded' });
+    await cp.waitForSelector('#contract-banner');
+    check('while the form is not sent, the Step 2 banner is below the Step 1 form banner', await cp.evaluate(() => { const f = document.querySelector('#form-banner'), c = document.querySelector('#contract-banner'); return !!f && !!c && !!(f.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) && /Step 1/.test(f.textContent) && /Step 2/.test(c.textContent) && /Sign your agreement/.test(c.textContent); }), await cp.evaluate(() => document.querySelector('.p-main').textContent.slice(0, 300)));
+    check('the portal shows Deposit received as a tick and no money anywhere on the home page', await cp.evaluate(() => /Deposit received/.test(document.querySelector('#deposit-tick').textContent) && !/\$|55881|card on the call/.test(document.body.innerText)), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'c13-portal-two-steps-phone.png'), fullPage: true });
     await cp.click('#start-form');
     await cp.waitForSelector('#q-business_name');
     check('the saved answer is back in the field', await cp.$eval('#q-business_name', (e) => e.value) === 'Rivera Plumbing', 1);
@@ -129,7 +160,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('and none at 360 wide', await cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), await cp.evaluate(() => document.documentElement.scrollWidth));
     check('the portal tap targets are at least 44 px', await cp.evaluate(() => [...document.querySelectorAll('.portal button.btn:not(.sm), .portal .todo-tick, .portal input.input, .portal textarea')].every((e) => e.getBoundingClientRect().height >= 43.5)), 1);
     // tick a to-do
-    await cp.evaluate(() => document.querySelector('.todo-tick[aria-checked="false"]').click());
+    await cp.evaluate(() => [...document.querySelectorAll('.todo-tick[aria-checked="false"]')].find((b) => b.getAttribute('aria-label') !== 'Sign your agreement').click()); // that one ticks itself when they sign
     await sleep(500);
     check('tapping a to-do ticks it and it is saved', (await db.get("SELECT COUNT(*) AS n FROM client_tasks WHERE assignee = 'client' AND done = 1")).n >= 2, 1);
     // message
@@ -137,6 +168,47 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await cp.click('#p-send');
     await sleep(500);
     check('the client can send a message from the page', (await db.get("SELECT COUNT(*) AS n FROM client_messages WHERE from_role = 'client'")).n === 1 && await cp.evaluate(() => /logo is in my Drive/.test(document.querySelector('.thread').textContent)), 1);
+
+    /* ---------- client: Step 2, read and sign the agreement on a phone (390 wide) ---------- */
+    await cp.setViewport({ width: 390, height: 800 });
+    await cp.reload({ waitUntil: 'domcontentloaded' });
+    await cp.waitForSelector('#contract-banner');
+    check('after the form is sent the Step 2 banner is the first step on the page', await cp.evaluate(() => !document.querySelector('#form-banner') && /Step 2/.test(document.querySelector('#contract-banner').textContent) && /Read your agreement, then sign it by typing your name/.test(document.querySelector('#contract-banner').textContent)), 1);
+    check('and the Sign your agreement to-do is waiting, not ticked', await cp.evaluate(() => { const t = document.querySelector('.todo-tick[aria-label="Sign your agreement"]'); return !!t && t.getAttribute('aria-checked') === 'false'; }), 1);
+    await cp.click('#open-contract');
+    await cp.waitForSelector('#sign-section');
+    check('the full agreement is readable: title, short clauses, bullets and the price in the text', await cp.evaluate(() => { const b = document.querySelector('.contract-body'); return !!b && /Rivera Plumbing Service Agreement/.test(document.querySelector('h1').textContent) && b.querySelectorAll('h2.ct-h').length >= 9 && b.querySelectorAll('ul.ct-list li').length >= 6 && /\$1,000/.test(b.textContent) && /Domain And Hosting/.test(b.textContent) && !/\[FILL IN/.test(b.textContent); }), await cp.evaluate(() => document.querySelector('.p-main').textContent.slice(0, 200)));
+    check('the contract page has no sideways scroll at 390 wide', await cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), await cp.evaluate(() => document.documentElement.scrollWidth));
+    check('the signing area tells the client that typing the name and ticking the box counts as the signature', await cp.evaluate(() => /Type your full name to sign/.test(document.body.textContent) && /counts as your signature/.test(document.querySelector('#sign-help').textContent) && /I have read and I agree/.test(document.querySelector('#sign-section').textContent)), 1);
+    check('the Sign button is off at the start', await cp.evaluate(() => document.querySelector('#sign-btn').hasAttribute('disabled')), 1);
+    await cp.type('#sign-name', 'Ana Rivera');
+    check('a name alone is not enough: the button stays off', await cp.evaluate(() => document.querySelector('#sign-btn').hasAttribute('disabled')), 1);
+    await cp.$eval('#sign-name', (e) => { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await cp.evaluate(() => document.querySelector('label[for="sign-agree"]').click());
+    check('the tick alone is not enough either', await cp.evaluate(() => document.querySelector('#sign-agree').checked && document.querySelector('#sign-btn').hasAttribute('disabled')), 1);
+    await cp.type('#sign-name', 'Ana');
+    check('one word is not a full name: still off', await cp.evaluate(() => document.querySelector('#sign-btn').hasAttribute('disabled')), 1);
+    await cp.type('#sign-name', ' Rivera');
+    check('name and tick together turn the button on', await cp.evaluate(() => !document.querySelector('#sign-btn').hasAttribute('disabled')), 1);
+    check('the signing controls are at least 44 px tall and nothing runs off the screen', await cp.evaluate(() => ['#sign-name', '#sign-btn', 'label[for="sign-agree"]', '#contract-back'].every((s) => { const r = document.querySelector(s).getBoundingClientRect(); return (s === '#contract-back' || r.height >= 43.5) && r.right <= window.innerWidth + 0.5 && r.left >= -0.5; })), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'c14-contract-sign-phone.png'), fullPage: true });
+    check('the agreement page has no dashes and never says cost', await cp.evaluate(() => !/[–—]/.test(document.body.innerText) && !/\bcost/i.test(document.body.innerText)), 1);
+    await cp.click('#sign-btn');
+    await cp.waitForSelector('#signed-box');
+    check('after signing the client gets a confirmation with the date and time and a download link', await cp.evaluate(() => { const b = document.querySelector('#signed-box'); return /You signed your agreement/.test(b.textContent) && /Signed as Ana Rivera on/.test(b.textContent) && /20\d\d/.test(b.textContent) && !!b.querySelector('a#download-copy[href="/api/portal/contract/print"]'); }), await cp.evaluate(() => document.querySelector('#signed-box').textContent));
+    check('and the agreement is read only: no name box, no tick, no sign button', await cp.evaluate(() => !document.querySelector('#sign-name') && !document.querySelector('#sign-agree') && !document.querySelector('#sign-btn') && !document.querySelector('.contract-body input, .contract-body textarea')), 1);
+    const sg = await db.get("SELECT status, signed_name, body_hash FROM contracts WHERE status = 'signed'");
+    check('the signature is saved with the name, the status and the fingerprint', sg && sg.signed_name === 'Ana Rivera' && /^[0-9a-f]{64}$/.test(sg.body_hash), sg);
+    check('the download link opens the printable copy', await cp.evaluate(async () => { const r = await fetch('/api/portal/contract/print'); const t = await r.text(); return r.status === 200 && /Ana Rivera/.test(t) && /Signed on/.test(t); }), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'c15-contract-signed-phone.png'), fullPage: true });
+    check('no sideways scroll after signing', await cp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 1);
+    await cp.click('#contract-back');
+    await cp.waitForSelector('#contract-signed');
+    check('back on the project page it says Agreement signed and the to-do is ticked', await cp.evaluate(() => /Agreement signed/.test(document.querySelector('#contract-signed').textContent) && !document.querySelector('#contract-banner') && document.querySelector('.todo-tick[aria-label="Sign your agreement"]').getAttribute('aria-checked') === 'true'), 1);
+    check('the signed home page still shows no money, only the Deposit received tick', await cp.evaluate(() => !/\$|55881/.test(document.body.innerText) && !!document.querySelector('#deposit-tick')), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'c16-portal-signed-phone.png'), fullPage: true });
+    await cp.setViewport({ width: 360, height: 760 });
+
     // separation in the browser
     await cp.goto(BASE + '/#/clients', { waitUntil: 'domcontentloaded' });
     await cp.waitForSelector('.portal');
@@ -152,6 +224,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.screenshot({ path: path.join(SHOTS, 'c8-clients-list.png') });
     await page.click('.client-row a');
     await page.waitForSelector('#copy-answers');
+    await page.waitForSelector('#ct-copy');
+    check('the owner sees the signed name, a copy button and a void button, and no text box (locked)', await page.evaluate(() => /Signed by Ana Rivera/.test(document.body.textContent) && !!document.querySelector('#ct-copy') && !!document.querySelector('#ct-void') && !document.querySelector('#ct-body') && /Deposit received/.test(document.querySelector('#deposit-switch').textContent)), 1);
+    await page.screenshot({ path: path.join(SHOTS, 'c17-owner-contract-signed.png'), fullPage: true });
     await page.evaluate(() => document.querySelector('details.fold summary').click());
     await sleep(200);
     check('the owner reads the answers in a clean read-only layout', await page.evaluate(() => { const a = document.querySelector('.answers'); return !!a && /Rivera Plumbing/.test(a.textContent) && /Water heaters/.test(a.textContent) && /Boise/.test(a.textContent) && !a.querySelector('input,textarea'); }), 1);

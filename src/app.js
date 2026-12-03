@@ -1338,7 +1338,9 @@ route('GET', '/api/health', async (c) => {
 require('./booked').register({ route, db, HttpError, bad, clean, nowIso, getSettings, nowFrom, getLeadRow });
 /* the Content page (one post a day to 31 Dec 2026): owner only */
 require('./content').register({ route, db, HttpError, bad, clean, nowIso, getSettings, nowFrom });
-require('./clients').register({ route, db, HttpError, bad, clean, isDate, nowIso, hashPassword, verifyPassword, sha, newSession, cookieFlags, clientIp, throttled, noteFailure, safeEqual });
+require('./clients').register({ route, db, HttpError, bad, clean, isDate, nowIso, hashPassword, verifyPassword, sha, newSession, cookieFlags, clientIp, throttled, noteFailure, safeEqual, send });
+/* contract signing: the owner's Contract section on a client page and the Step 2 signing screen in the portal (see the rules at the top of the file) */
+require('./contracts').register({ route, db, HttpError, bad, nowIso, clientIp, send });
 
 /* ---------------- request handler ---------------- */
 async function handleApi(req, res, url) {

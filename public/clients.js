@@ -2,6 +2,7 @@
 import { h, icon, api, toast, dialog, head, confirmDialog, fmtDay, fmtDateTime, ago } from './ui.js';
 import { renderAnswers, copyText } from './onboarding.js';
 import './onboarding-form.js';
+import { mountContract } from './contract-owner.js';
 const F = window.OnboardingForm;
 
 const fld = (label, el, hint, id) => h('div', { class: 'field' }, h('label', { for: id }, label), el, hint ? h('p', { class: 'hint' }, hint) : null);
@@ -9,6 +10,8 @@ const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || 'there';
 const STATUS = { invited: ['Invited', 'dup'], active: ['Active', 'ok'], disabled: ['Access off', 'optout'] };
 const statusChip = (s) => { const [t, c] = STATUS[s] || [s, '']; return h('span', { class: 'chip ' + c }, t); };
 const formChip = (s) => (s === 'submitted' ? h('span', { class: 'chip ok' }, 'Form submitted') : s === 'draft' ? h('span', { class: 'chip flat' }, 'Form started') : h('span', { class: 'chip flat muted' }, 'Form not started'));
+
+const contractChip = (s) => (s === 'signed' ? h('span', { class: 'chip ok' }, 'Agreement signed') : s === 'sent' ? h('span', { class: 'chip dup' }, 'Agreement sent') : s === 'draft' ? h('span', { class: 'chip flat' }, 'Agreement draft') : null);
 
 /* The one-time invite link. It cannot be shown again, only replaced by a new one. */
 export function inviteDialog(client, token, expires) {
@@ -60,7 +63,7 @@ export async function renderClients(view) {
       h('div', { class: 'who' }, h('a', { href: '#/client/' + c.id }, c.business_name), h('div', { class: 'meta' }, c.name + ' · ' + c.email)),
       h('div', { class: 'when' }, c.stage ? h('div', null, h('strong', null, c.stage), h('span', { class: 'muted' }, ' (' + c.stages_done + ' of ' + c.stages_total + ' stages done)')) : h('div', { class: 'muted' }, 'No stage set'),
         h('div', { class: 'muted small' }, c.waiting_on_client ? 'Waiting on client: ' + c.waiting_on_client + ' to-do' + (c.waiting_on_client === 1 ? '' : 's') : 'Nothing waiting on the client')),
-      h('div', { class: 'act' }, c.unread ? h('span', { class: 'chip ok' }, c.unread + ' new message' + (c.unread === 1 ? '' : 's')) : null, formChip(c.form_status), statusChip(c.status))))));
+      h('div', { class: 'act' }, c.unread ? h('span', { class: 'chip ok' }, c.unread + ' new message' + (c.unread === 1 ? '' : 's')) : null, formChip(c.form_status), contractChip(c.contract_status), c.deposit_received ? h('span', { class: 'chip ok' }, 'Deposit received') : null, statusChip(c.status))))));
 }
 
 /* ---------------- one client ---------------- */
@@ -68,8 +71,8 @@ export async function renderClient(view, id) {
   let d = await api('GET', '/api/clients/' + id);
   const sec = (title, count, ...kids) => h('section', { class: 'section' }, h('div', { class: 'sec-head' }, h('h2', null, title), count == null ? null : h('span', { class: 'count' }, count)), ...kids);
   const headBox = h('div'), box = () => h('div', { class: 'cbox' });
-  const projectBox = box(), todoBox = box(), updatesBox = box(), msgBox = box(), linksBox = box(), formBox = box(), detailsBox = box();
-  view.append(h('p', null, h('a', { class: 'backlink', href: '#/clients' }, icon('chevL', 16), 'All clients')), headBox, projectBox, todoBox, formBox, msgBox, updatesBox, linksBox, detailsBox);
+  const projectBox = box(), todoBox = box(), updatesBox = box(), msgBox = box(), linksBox = box(), formBox = box(), detailsBox = box(), contractBox = box();
+  view.append(h('p', null, h('a', { class: 'backlink', href: '#/clients' }, icon('chevL', 16), 'All clients')), headBox, projectBox, todoBox, formBox, contractBox, msgBox, updatesBox, linksBox, detailsBox);
   const reload = async () => { d = await api('GET', '/api/clients/' + id); drawAll(); };
   const run = async (fn) => { try { await fn(); } catch (e) { toast(e.message, { error: true }); } };
 
@@ -247,7 +250,9 @@ export async function renderClient(view, id) {
       h('div', null, h('button', { class: 'btn', type: 'button', onclick: () => run(async () => { const body = {}; for (const k of Object.keys(f)) body[k] = f[k].value; d.client = (await api('PATCH', '/api/clients/' + id, body)).client; drawHeader(); toast('Saved'); }) }, 'Save details')))));
   }
 
-  function drawAll() { drawHeader(); drawProject(); drawTodos(); drawForm(); drawMessages(); drawUpdates(); drawLinks(); drawDetails(); }
+  /* the agreement and deposit section loads itself. When it changes something that shows up in the to-dos (sending or voiding adds or removes "Sign your agreement"), the to-dos are fetched again. */
+  const drawContract = () => mountContract(contractBox, id, { sec, run }, async () => { try { const fresh = await api('GET', '/api/clients/' + id); d.tasks = fresh.tasks; drawTodos(); } catch (e) { /* the next reload shows it */ } });
+  function drawAll() { drawHeader(); drawProject(); drawTodos(); drawForm(); drawContract().catch((e) => contractBox.replaceChildren(h('div', { class: 'banner danger' }, icon('alert'), h('div', null, 'Could not load the agreement. ' + e.message)))); drawMessages(); drawUpdates(); drawLinks(); drawDetails(); }
   drawAll();
   document.title = d.client.business_name + ' · Lead Tracker';
 }

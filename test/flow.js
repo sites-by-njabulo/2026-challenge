@@ -1328,6 +1328,186 @@ async function wholeDatabaseText() {
       check('the form text has no dashes and never says cost', (() => { const all = JSON.stringify(Form.SECTIONS); return !/[–—]/.test(all) && !/\bcost/i.test(all); })(), 1);
       check('the form has 9 sections and only the bare minimum is required', Form.SECTIONS.length === 9 && Form.ALL.filter((q) => q.required).map((q) => q.id).join() === 'business_name,owner_name,phone,email,services,main_city', Form.ALL.filter((q) => q.required).map((q) => q.id));
 
+      /* ---- contract signing and the deposit ---- */
+      {
+        const CT = require('../public/contract-text.js');
+        const CBASE = '/api/clients/' + A.client.id + '/contract';
+        const wording = (txt) => ({ dashes: /[–—]/.test(txt), cost: /\bcost/i.test(txt), simple: /\bsimpl(e|er|est)\b/i.test(txt), logo: /\blogos?\b/i.test(txt), other: /disclaimer|privacy notice|many web designers|full refund|you don.t pay|google business|estimator|\bfour\b/i.test(txt) });
+        const clean = (txt) => Object.values(wording(txt)).every((x) => !x);
+        const fillIn = (b) => b.replace(/\[FILL IN: total number of pages\]/, '12').replace(/\[FILL IN: number of service pages\]/, '6').replace(/\[FILL IN: number of supporting pages\]/, '4').replace(/\[FILL IN: timeline[^\]]*\]/, '2 weeks');
+        const colsC = (await db.all("SELECT column_name FROM information_schema.columns WHERE table_name = 'contracts'")).map((x) => x.column_name).sort().join();
+        check('contracts: the table has the agreed columns (no raw address column)', colsC === 'body,body_hash,client_id,created_at,id,sent_at,signed_at,signed_ip_hash,signed_name,signed_user_agent,status,title,updated_at,version,voided_at', colsC);
+        check('contracts: Row Level Security is on with no policies', (await db.get("SELECT relrowsecurity FROM pg_class WHERE relname = 'contracts' AND relkind = 'r'")).relrowsecurity === true && (await db.get("SELECT COUNT(*) AS n FROM pg_policies WHERE tablename = 'contracts'")).n === 0, 1);
+        check('contracts: the clients table has the three deposit columns', (await db.all("SELECT column_name FROM information_schema.columns WHERE table_name = 'clients' AND column_name LIKE 'deposit%'")).length === 3, 1);
+        check('contracts: the database allows only one contract per client that is not void', (await db.get("SELECT COUNT(*) AS n FROM pg_indexes WHERE tablename = 'contracts' AND indexname = 'idx_contracts_active'")).n === 1, 1);
+
+        // ---- the wrong role or no session on every new route ----
+        const ownerRoutes = [['GET', ''], ['POST', ''], ['PATCH', ''], ['POST', '/send'], ['POST', '/withdraw'], ['POST', '/void'], ['PUT', '/deposit'], ['GET', '/print']];
+        const portalRoutes = [['GET', '/api/portal/contract'], ['GET', '/api/portal/contract/print'], ['POST', '/api/portal/contract/sign']];
+        const wrongRole = [], noSession = [];
+        for (const [m, p] of ownerRoutes) {
+          const body = m === 'GET' ? undefined : { received: true, title: 'x', body: 'x' };
+          if ((await ca2(m, CBASE + p, body)).status !== 403) wrongRole.push(m + ' ' + p);
+          if ((await anon(m, CBASE + p, body)).status !== 401) noSession.push(m + ' ' + p);
+        }
+        for (const [m, p] of portalRoutes) {
+          const body = m === 'GET' ? undefined : { contract_id: 1, name: 'x y', agree: true };
+          if ((await own(m, p, body)).status !== 403) wrongRole.push(m + ' ' + p);
+          if ((await anon(m, p, body)).status !== 401) noSession.push(m + ' ' + p);
+        }
+        check('contracts: a client session gets 403 on every owner route and the owner gets 403 on every portal route', wrongRole.length === 0, wrongRole);
+        check('contracts: with no session every contract route says 401', noSession.length === 0, noSession);
+
+        // ---- owner: create from the template ----
+        r = await own('GET', CBASE);
+        check('contracts: a new client has no contract and no deposit', r.status === 200 && r.json.contract === null && r.json.versions.length === 0 && r.json.deposit.received === false, r.json);
+        r = await own('POST', CBASE, {});
+        const k1 = r.json.contract;
+        check('contracts: create from the template makes version 1 as a draft', r.status === 200 && k1 && k1.status === 'draft' && k1.version === 1 && !k1.sent_at, r.json);
+        check('contracts: the draft is filled from the client record (names, package, price, deposit half, start date)', k1.body.includes('Rivera Plumbing') && k1.body.includes('Ana Rivera') && k1.body.includes('Package: Growth') && k1.body.includes('$1,500') && k1.body.includes('$750') && k1.body.includes('7 December 2026') && k1.body.includes('Reference: RP-2026-A01'), k1.body.slice(0, 400));
+        check('contracts: what he must decide is left as visible blanks', k1.blanks.length === 4 && k1.blanks.every((b) => /^\[FILL IN: /.test(b)), k1.blanks);
+        check('contracts: the default text has no dashes, never says cost, simple or logo, and has no guarantee or disclaimer', clean(k1.title + '\n' + k1.body) && /3 legal pages/.test(k1.body) && /three legal pages/.test(k1.body) && !/guarantee/i.test(k1.body), wording(k1.body));
+        check('contracts: it follows his template (clauses 1 to 9, 50 percent deposit, domain and hosting, post-launch support)', ['1. Purpose of This Agreement', '2. Scope of Work', '3. Client Responsibilities', '4. What Is Not Included', '5. Domain And Hosting', '6. Post-Launch Support', '7. Timeline', '8. Payment Terms', '9. Agreement', 'A 50% deposit of $750', 'Nothing is charged without the Client\'s yes.'].every((s) => k1.body.includes(s)), 1);
+        check('contracts: a client with no price, package or start date gets blanks for those', (() => { const T = require('../src/contract-template.js').build({ name: 'Ben', business_name: 'Cole Roofing', package: null, price: null, start_date: null }, '2026-12-03', 1); return ['price', 'package', 'start date'].every((w) => CT.blanks(T.body).some((b) => b.includes(w))) && clean(T.body); })(), 1);
+        r = await own('POST', CBASE, {});
+        check('contracts: a second contract is refused while one is open', r.status === 409, r.status);
+        r = await ca2('GET', '/api/portal/contract');
+        check('contracts: the client sees nothing while it is a draft', r.status === 200 && r.json.contract === null && (await ca2('GET', '/api/portal')).json.contract === null && (await ca2('GET', '/api/portal/contract/print')).status === 404, r.json);
+        check('contracts: no Sign your agreement to-do exists before it is sent', !(await ca2('GET', '/api/portal')).json.tasks.some((t) => t.title === CT.SIGN_TASK_TITLE), 1);
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: 'Ana Rivera', agree: true });
+        check('contracts: a client cannot sign a draft (404)', r.status === 404 && (await db.get('SELECT status FROM contracts WHERE id = ?', k1.id)).status === 'draft', r.status);
+        r = await own('POST', CBASE + '/send');
+        check('contracts: blanks block sending and say which', r.status === 400 && r.json.blanks && r.json.blanks.length === 4 && /FILL IN/.test(r.json.error), r.json);
+        check('contracts: it is still a draft after the refused send', (await own('GET', CBASE)).json.contract.status === 'draft', 1);
+
+        // ---- owner: edit the draft ----
+        r = await own('PATCH', CBASE, { body: '   ' });
+        check('contracts: an empty text is refused', r.status === 400, r.status);
+        r = await own('PATCH', CBASE, { body: 'x'.repeat(CT.MAX_BODY + 1) });
+        check('contracts: a text over the limit is refused', r.status === 400, r.status);
+        r = await own('PATCH', CBASE, { title: 'x'.repeat(CT.MAX_TITLE + 1) });
+        check('contracts: a title over the limit is refused', r.status === 400, r.status);
+        r = await own('PATCH', CBASE, { title: '<img src=x onerror=alert(1)> Agreement' });
+        const printOwnerDraft = await own('GET', CBASE + '/print');
+        check('contracts: the print view escapes the title and is a petrol blue page', printOwnerDraft.status === 200 && /text\/html/.test(printOwnerDraft.headers.get('content-type')) && printOwnerDraft.buf.toString().includes('&lt;img src=x') && !printOwnerDraft.buf.toString().includes('<img src=x') && printOwnerDraft.buf.toString().includes('#2D5B75'), printOwnerDraft.status);
+        r = await own('PATCH', CBASE, { title: 'Rivera Plumbing Service Agreement', body: fillIn(k1.body) });
+        check('contracts: the owner fills the blanks and saves the draft', r.status === 200 && r.json.contract.blanks.length === 0 && r.json.contract.body.includes('about 12 pages') && r.json.contract.status === 'draft', r.json);
+
+        // ---- owner: send ----
+        r = await own('POST', CBASE + '/send');
+        const sentBody = r.json.contract && r.json.contract.body;
+        check('contracts: sending works and marks it sent', r.status === 200 && r.json.contract.status === 'sent' && r.json.contract.sent_at, r.json);
+        r = await own('POST', CBASE + '/send');
+        check('contracts: sending twice is refused', r.status === 409, r.status);
+        r = await own('PATCH', CBASE, { body: sentBody + '\nchanged' });
+        check('contracts: a sent contract cannot be edited (take it back to a draft first)', r.status === 409 && (await own('GET', CBASE)).json.contract.body === sentBody, r.status);
+        r = await ca2('GET', '/api/portal/contract');
+        const seen = r.json.contract;
+        check('contracts: the client sees the sent contract with the exact text', r.status === 200 && seen && seen.status === 'sent' && seen.body === sentBody && seen.id === k1.id, r.json);
+        check('contracts: the client copy has no hashes, address, agent or owner fields', !/"(body_hash|signed_ip_hash|signed_user_agent|deposit\w*|blanks|voided_at|client_id|created_at|updated_at)"/.test(JSON.stringify(r.json)), Object.keys(seen));
+        const pSent = (await ca2('GET', '/api/portal')).json;
+        check('contracts: the portal home carries only the status of the agreement and a deposit yes or no', pSent.contract && pSent.contract.status === 'sent' && Object.keys(pSent.contract).sort().join() === 'id,signed_at,status' && JSON.stringify(pSent.deposit) === '{"received":false}', pSent.contract);
+        const signTask = pSent.tasks.find((t) => t.title === CT.SIGN_TASK_TITLE);
+        check('contracts: sending adds the Sign your agreement to-do for the client, not done', signTask && signTask.done === false && signTask.detail, pSent.tasks.map((t) => t.title));
+        r = await ca2('POST', '/api/portal/tasks/' + signTask.id, { done: true });
+        check('contracts: the client cannot tick that to-do by hand (it ticks itself on signing)', r.status === 409 && (await ca2('GET', '/api/portal')).json.tasks.find((t) => t.id === signTask.id).done === false, r.status);
+        r = await own('POST', CBASE + '/withdraw');
+        check('contracts: the owner can take a sent contract back to a draft', r.status === 200 && r.json.contract.status === 'draft' && !r.json.contract.sent_at, r.json);
+        check('contracts: the client stops seeing it and the to-do goes away', (await ca2('GET', '/api/portal/contract')).json.contract === null && !(await ca2('GET', '/api/portal')).json.tasks.some((t) => t.title === CT.SIGN_TASK_TITLE), 1);
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: 'Ana Rivera', agree: true });
+        check('contracts: a withdrawn contract cannot be signed', r.status === 404, r.status);
+        await own('POST', CBASE + '/send');
+
+        // ---- another client ----
+        check('contracts: the other client sees no contract of Rivera', (await cb('GET', '/api/portal/contract')).json.contract === null && (await cb('GET', '/api/portal')).json.contract === null && !JSON.stringify((await cb('GET', '/api/portal/contract')).json).includes('Rivera'), 1);
+        r = await cb('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: 'Ben Cole', agree: true });
+        check('contracts: a client cannot sign another client\'s contract (404) and it stays unsigned', r.status === 404 && (await db.get('SELECT status FROM contracts WHERE id = ?', k1.id)).status === 'sent', r.status);
+        const CBASE_B = '/api/clients/' + B.client.id + '/contract';
+        const kb = (await own('POST', CBASE_B, {})).json.contract;
+        await own('PATCH', CBASE_B, { body: kb.body.replace(/\[FILL IN[^\]]*\]/g, '10') });
+        await own('POST', CBASE_B + '/send');
+        const bSees = (await cb('GET', '/api/portal/contract')).json.contract;
+        check('contracts: with a contract of their own, each client sees only their own text', bSees && bSees.id === kb.id && bSees.body.includes('Cole Roofing') && !bSees.body.includes('Rivera') && (await ca2('GET', '/api/portal/contract')).json.contract.id === k1.id, 1);
+        r = await cb('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: 'Ben Cole', agree: true, client_id: A.client.id });
+        check('contracts: a client id in the request changes nothing (still 404, both stay unsigned)', r.status === 404 && (await db.all("SELECT status FROM contracts WHERE status = 'signed'")).length === 0, r.status);
+
+        // ---- sign ----
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: 'Ana Rivera', agree: false });
+        check('contracts: signing needs the tick', r.status === 400 && (await db.get('SELECT status FROM contracts WHERE id = ?', k1.id)).status === 'sent', r.status);
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: 'Ana Rivera', agree: 'true' });
+        check('contracts: the tick must be a real yes, not the word true', r.status === 400, r.status);
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: '   ', agree: true });
+        check('contracts: signing needs a name', r.status === 400, r.status);
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: 'Ana', agree: true });
+        check('contracts: a one word name is refused (full name needed)', r.status === 400 && /full name/i.test(r.json.error), r.json);
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: '<b>Ana</b> Rivera', agree: true });
+        check('contracts: a name with markup is refused', r.status === 400, r.status);
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: 'Ana '.repeat(60) + 'Rivera', agree: true });
+        check('contracts: a very long name is refused', r.status === 400, r.status);
+        r = await ca2('POST', '/api/portal/contract/sign', { name: 'Ana Rivera', agree: true });
+        check('contracts: signing without saying which agreement is refused', r.status === 404, r.status);
+        check('contracts: none of those refused tries changed anything', (await db.get('SELECT status, signed_at, signed_name FROM contracts WHERE id = ?', k1.id)).status === 'sent', 1);
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: '  Ana   Rivera ', agree: true });
+        const signed = r.json.contract;
+        check('contracts: typing a full name and ticking signs it', r.status === 200 && signed.status === 'signed' && signed.signed_name === 'Ana Rivera' && signed.signed_at && signed.body === sentBody, r.json);
+        const row = await db.get('SELECT * FROM contracts WHERE id = ?', k1.id);
+        check('contracts: the body hash is the SHA-256 of the exact text that was sent', row.body_hash === sha256(sentBody) && row.body === sentBody, row.body_hash);
+        check('contracts: the address is stored only as a short keyed hash and the browser is kept short', /^[0-9a-f]{24}$/.test(row.signed_ip_hash) && row.signed_user_agent && row.signed_user_agent.length <= 200 && !JSON.stringify(row).includes('127.0.0.1') && !JSON.stringify(row).includes('::1'), row.signed_ip_hash);
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: 'Someone Else', agree: true });
+        check('contracts: signing twice is refused and the first signature stays', r.status === 409 && (await db.get('SELECT signed_name FROM contracts WHERE id = ?', k1.id)).signed_name === 'Ana Rivera', r.status);
+        const afterSign = (await ca2('GET', '/api/portal')).json;
+        check('contracts: signing ticks the Sign your agreement to-do by itself', afterSign.tasks.find((t) => t.title === CT.SIGN_TASK_TITLE).done === true && afterSign.contract.status === 'signed' && afterSign.contract.signed_at, afterSign.contract);
+        check('contracts: the client copy after signing still hides hashes and the address', !/body_hash|ip_hash|user_agent/.test(JSON.stringify((await ca2('GET', '/api/portal/contract')).json)), 1);
+        r = await own('PATCH', CBASE, { body: 'sneaky change' });
+        check('contracts: a signed contract is locked, the owner cannot edit it (409)', r.status === 409 && (await db.get('SELECT body FROM contracts WHERE id = ?', k1.id)).body === sentBody, r.status);
+        check('contracts: and cannot withdraw or send it again', (await own('POST', CBASE + '/withdraw')).status === 409 && (await own('POST', CBASE + '/send')).status === 409, 1);
+        const ownerSigned = (await own('GET', CBASE)).json.contract;
+        check('contracts: the owner sees who signed, when, and the signing record', ownerSigned.status === 'signed' && ownerSigned.signed_name === 'Ana Rivera' && ownerSigned.body_hash === sha256(sentBody) && ownerSigned.signed_ip_hash === row.signed_ip_hash, ownerSigned.status);
+        await db.run('UPDATE contracts SET body = ? WHERE id = ?', sentBody + ' tampered', k1.id);
+        check('contracts: a change to the text after signing is detectable (the fingerprint no longer matches)', sha256((await db.get('SELECT body FROM contracts WHERE id = ?', k1.id)).body) !== row.body_hash, 1);
+        await db.run('UPDATE contracts SET body = ? WHERE id = ?', sentBody, k1.id);
+        const printClient = await ca2('GET', '/api/portal/contract/print');
+        check('contracts: the signed copy prints with the typed name, the time and the fingerprint', printClient.status === 200 && printClient.buf.toString().includes('Ana Rivera') && printClient.buf.toString().includes(row.body_hash) && printClient.buf.toString().includes('Signed on'), printClient.status);
+        check('contracts: the plain text copy has the signing record and the clean wording', CT.toText(ownerSigned).includes('Signed by: Ana Rivera') && CT.toText(ownerSigned).includes(row.body_hash) && clean(CT.toText(ownerSigned)), 1);
+
+        // ---- void and a new version ----
+        r = await own('POST', CBASE + '/void');
+        check('contracts: the owner can void a signed contract', r.status === 200 && r.json.contract === null && r.json.versions.length === 1 && r.json.versions[0].signed_name === 'Ana Rivera', r.json);
+        check('contracts: a voided contract disappears for the client and the signed to-do goes with it', (await ca2('GET', '/api/portal/contract')).json.contract === null && !(await ca2('GET', '/api/portal')).json.tasks.some((t) => t.title === CT.SIGN_TASK_TITLE), 1);
+        r = await ca2('POST', '/api/portal/contract/sign', { contract_id: k1.id, name: 'Ana Rivera', agree: true });
+        check('contracts: a void contract cannot be signed or read again', r.status === 404, r.status);
+        r = await own('POST', CBASE, { source: 'template' });
+        check('contracts: a new version is version 2 with the next reference', r.status === 200 && r.json.contract.version === 2 && r.json.contract.body.includes('RP-2026-A02') && r.json.contract.signed_name === null && r.json.versions.length === 1, r.json);
+        await own('POST', CBASE + '/void');
+        r = await own('POST', CBASE, { source: 'previous' });
+        check('contracts: a new version can start from the text of the last one', r.status === 200 && r.json.contract.version === 3 && r.json.contract.body.includes('RP-2026-A02') && r.json.versions.length === 2, r.json);
+        const printOld = await own('GET', CBASE + '/print?contract=' + k1.id);
+        check('contracts: an old version can still be printed by the owner, marked void', printOld.status === 200 && printOld.buf.toString().includes('VOID') && printOld.buf.toString().includes('Ana Rivera'), printOld.status);
+        check('contracts: asking for one client\'s contract through another client\'s page finds nothing (404)', (await own('GET', CBASE_B + '/print?contract=' + k1.id)).status === 404, 1);
+        await own('POST', CBASE + '/void');
+        await own('POST', CBASE, { source: 'template' }); // leave a fresh draft
+
+        // ---- the deposit ----
+        r = await own('PUT', CBASE + '/deposit', { received: true, note: 'Paid $750 by card on the call, ref 99172' });
+        check('contracts: the owner marks the deposit received with a private note', r.status === 200 && r.json.deposit.received === true && r.json.deposit.received_at && r.json.deposit.note.includes('99172'), r.json);
+        const dClient = [(await ca2('GET', '/api/portal')).json, (await ca2('GET', '/api/portal/contract')).json];
+        check('contracts: the client sees only a yes for the deposit', dClient[0].deposit.received === true && JSON.stringify(dClient[0].deposit) === '{"received":true}', dClient[0].deposit);
+        check('contracts: the deposit note, its date and the amount never reach the client', dClient.every((j) => !/99172|Paid \$750|deposit_note|deposit_received_at|received_at/.test(JSON.stringify(j))) && !/99172/.test((await ca2('GET', '/api/portal/contract/print')).buf.toString()), 1);
+        check('contracts: the other client does not see that deposit', (await cb('GET', '/api/portal')).json.deposit.received === false, 1);
+        check('contracts: the owner sees the deposit on the client page and in the list', (await own('GET', '/api/clients/' + A.client.id)).json.client.deposit_note.includes('99172') && (await own('GET', '/api/clients')).json.clients.find((c) => c.id === A.client.id).deposit_received === true, 1);
+        r = await own('PUT', CBASE + '/deposit', { received: true });
+        check('contracts: saving again keeps the note and the first date', r.json.deposit.note.includes('99172') && r.json.deposit.received_at === (await own('GET', CBASE)).json.deposit.received_at, r.json);
+        r = await own('PUT', CBASE + '/deposit', { note: 'x'.repeat(1001) });
+        check('contracts: a deposit note over the limit is refused', r.status === 400, r.status);
+        r = await ca2('PUT', CBASE + '/deposit', { received: false });
+        check('contracts: a client cannot change the deposit', r.status === 403 && (await own('GET', CBASE)).json.deposit.received === true, r.status);
+        r = await own('PUT', CBASE + '/deposit', { received: false });
+        check('contracts: switching it off clears the tick for the client', r.json.deposit.received === false && r.json.deposit.received_at === null && (await ca2('GET', '/api/portal')).json.deposit.received === false, r.json);
+        const everything = JSON.stringify([(await ca2('GET', '/api/portal')).json, (await ca2('GET', '/api/portal/contract')).json]);
+        check('contracts: the portal still never shows price, package, notes or the deposit note as fields', !/"price"|"package"|"notes"|deposit_note|password_hash|invite_hash/.test(everything), 1);
+        check('contracts: the print page wording has no dashes and never says cost', clean(printClient.buf.toString().replace(/<style[\s\S]*?<\/style>/g, '').replace(/<script[\s\S]*?<\/script>/g, '').replace(/<[^>]+>/g, ' ')), 1);
+      }
+
       // ---- disabling, deleting ----
       r = await own('POST', '/api/clients/' + A.client.id + '/disable');
       check('the owner can turn a client\'s access off', r.status === 200 && r.json.client.status === 'disabled', r.status);
@@ -1347,6 +1527,7 @@ async function wholeDatabaseText() {
       r = await own('DELETE', '/api/clients/' + B.client.id);
       check('the owner can delete a client and everything of theirs goes too', r.status === 200 && (await db.get('SELECT COUNT(*) AS n FROM client_tasks WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM client_forms WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM sessions WHERE client_id = ?', B.client.id)).n === 0, r.status);
       check('a deleted client\'s session is dead', (await cb('GET', '/api/portal')).status === 401, 1);
+      check('deleting a client deletes their contracts too, and nobody else\'s', (await db.get('SELECT COUNT(*) AS n FROM contracts WHERE client_id = ?', B.client.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM contracts WHERE client_id = ?', A.client.id)).n >= 1, 1);
       check('the new tables all have Row Level Security on', (await db.all("SELECT relname FROM pg_class WHERE relkind = 'r' AND relname LIKE 'client%' AND relrowsecurity")).length === 7, 1);
       await wipeThrottle();
     }

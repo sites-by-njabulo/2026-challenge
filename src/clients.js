@@ -10,6 +10,7 @@
    except that a new invite token is returned once, in the response that creates it. */
 const crypto = require('node:crypto');
 const Form = require('../public/onboarding-form.js');
+const Contract = require('../public/contract-text.js');
 
 const INVITE_DAYS = 7;
 const MAX_MESSAGES = 1000, MAX_LINKS = 100, MAX_TASKS = 300, MAX_STAGES = 20, MAX_UPDATES = 500;
@@ -88,6 +89,7 @@ function register(A) {
       id: Number(r.id), name: r.name, business_name: r.business_name, email: r.email, phone: r.phone, website: r.website, package: r.package,
       price: r.price, start_date: r.start_date, status: r.status, working_on: r.working_on, notes: r.notes, last_login_at: r.last_login_at,
       created_at: r.created_at, updated_at: r.updated_at, has_password: !!r.password_hash, invite: inviteState(r), invite_expires: r.invite_hash ? r.invite_expires : null,
+      deposit_received: !!r.deposit_received, deposit_received_at: r.deposit_received_at || null, deposit_note: r.deposit_note || null, // owner only
     };
   }
   const bool = (r, ...ks) => { for (const k of ks) r[k] = !!r[k]; return r; };
@@ -179,9 +181,10 @@ function register(A) {
       (SELECT COUNT(*) FROM client_stages s WHERE s.client_id = c.id AND s.status = 'done') AS stages_done,
       (SELECT COUNT(*) FROM client_tasks t WHERE t.client_id = c.id AND t.assignee = 'client' AND t.done = 0) AS waiting_on_client,
       (SELECT COUNT(*) FROM client_messages m WHERE m.client_id = c.id AND m.from_role = 'client' AND m.owner_read_at IS NULL) AS unread,
-      (SELECT CASE WHEN f.status = 'draft' AND f.answers = '{}' THEN 'empty' ELSE f.status END FROM client_forms f WHERE f.client_id = c.id) AS form_status
+      (SELECT CASE WHEN f.status = 'draft' AND f.answers = '{}' THEN 'empty' ELSE f.status END FROM client_forms f WHERE f.client_id = c.id) AS form_status,
+      (SELECT k.status FROM contracts k WHERE k.client_id = c.id AND k.status <> 'void' LIMIT 1) AS contract_status
       FROM clients c ORDER BY c.created_at DESC, c.id DESC`);
-    return { clients: rows.map((r) => ({ ...ownerClient(r), stage: r.stage, stages_total: r.stages_total, stages_done: r.stages_done, waiting_on_client: r.waiting_on_client, unread: r.unread, form_status: r.form_status || 'empty' })) };
+    return { clients: rows.map((r) => ({ ...ownerClient(r), stage: r.stage, stages_total: r.stages_total, stages_done: r.stages_done, waiting_on_client: r.waiting_on_client, unread: r.unread, form_status: r.form_status || 'empty', contract_status: r.contract_status || null })) };
   });
 
   route('POST', '/api/clients', async (c) => {
@@ -424,18 +427,24 @@ function register(A) {
   P('GET', '/api/portal', async (c) => {
     const id = me(c);
     const r = await loadClient(id);
-    const [stages, tasks, updates, messages, links, form] = await Promise.all([stageRows(id), taskRows(id, true), updateRows(id), messageRows(id), linkRows(id), formOf(id)]);
+    const [stages, tasks, updates, messages, links, form, ct] = await Promise.all([stageRows(id), taskRows(id, true), updateRows(id), messageRows(id), linkRows(id), formOf(id),
+      db.get("SELECT id, status, signed_at FROM contracts WHERE client_id = ? AND status IN ('sent', 'signed')", id)]);
     return {
-      // note what is left out on purpose: price, package, notes, invite and password fields
+      // note what is left out on purpose: price, package, notes, invite and password fields, and the deposit date and note
       client: { name: r.name, business_name: r.business_name, email: r.email, start_date: r.start_date, working_on: r.working_on },
       stages, tasks, updates,
       messages: messages.map((m) => ({ id: m.id, from_role: m.from_role, body: m.body, created_at: m.created_at, unread: m.from_role === 'owner' && !m.client_read_at })),
       links, form,
+      // the agreement: only that one exists for them and is sent or signed (the text itself comes from /api/portal/contract). The deposit is just a yes or no.
+      contract: ct ? { id: Number(ct.id), status: ct.status, signed_at: ct.signed_at } : null,
+      deposit: { received: !!r.deposit_received },
     };
   });
   P('POST', '/api/portal/tasks/:id', async (c) => {
     const id = me(c);
     const done = !!c.body.done;
+    const own = await db.get("SELECT title FROM client_tasks WHERE id = ? AND client_id = ? AND assignee = 'client'", idParam(c), id);
+    if (own && own.title === Contract.SIGN_TASK_TITLE) throw new HttpError(409, 'This one ticks itself when you sign your agreement.');
     const r = await db.run("UPDATE client_tasks SET done = ?, done_at = ? WHERE id = ? AND client_id = ? AND assignee = 'client'", done ? 1 : 0, done ? nowIso() : null, idParam(c), id);
     if (!r.changes) throw new HttpError(404, 'Task not found');
     return { tasks: await taskRows(id, true) };
