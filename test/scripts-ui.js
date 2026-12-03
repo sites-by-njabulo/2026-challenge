@@ -43,7 +43,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.waitForSelector('#app');
 
     /* ---------- navigation ---------- */
-    check('the navigation has Scripts in the place of Stats, and no Stats', await page.evaluate(() => [...document.querySelectorAll('.nav a')].map((a) => a.textContent.trim()).join('|') === 'Today|Calls|Leads|Pipeline|Email|Scripts|Clients'), 1);
+    check('the navigation has Scripts in the place of Stats, and no Stats', await page.evaluate(() => [...document.querySelectorAll('.nav a')].map((a) => a.textContent.trim()).join('|') === 'Today|Calls|Leads|Pipeline|Email|Scripts|Content|Clients'), 1);
     check('there is no badge on the Scripts tab while no text is due', await page.evaluate(() => !document.querySelector('.nav-badge')), 1);
     await page.goto(BASE + '/#/stats');
     await sleep(500);

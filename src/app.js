@@ -1336,6 +1336,8 @@ route('GET', '/api/health', async (c) => {
 /* ---------------- clients and the client portal ---------------- */
 /* booked calls and the texts for them (the Scripts page): owner only, like every route that does not say otherwise */
 require('./booked').register({ route, db, HttpError, bad, clean, nowIso, getSettings, nowFrom, getLeadRow });
+/* the Content page (one post a day to 31 Dec 2026): owner only */
+require('./content').register({ route, db, HttpError, bad, clean, nowIso, getSettings, nowFrom });
 require('./clients').register({ route, db, HttpError, bad, clean, isDate, nowIso, hashPassword, verifyPassword, sha, newSession, cookieFlags, clientIp, throttled, noteFailure, safeEqual });
 
 /* ---------------- request handler ---------------- */

@@ -80,7 +80,7 @@ const FIXED_NOW = process.env.FIXED_NOW || '2026-11-25T03:30:00Z'; // 22:30 East
     await page.type('#setup-code', SETUP_TOKEN);
     await page.keyboard.press('Enter');
     await wait('#app');
-    check('the navigation is Today, Calls, Leads, Pipeline, Email, Scripts, Clients with Settings at the foot (no Stats)', await page.evaluate(() => [...document.querySelectorAll('.nav a')].map((a) => a.textContent.trim()).join('|') === 'Today|Calls|Leads|Pipeline|Email|Scripts|Clients' && !!document.querySelector('.rail-foot a[href="#/settings"]')), 1);
+    check('the navigation is Today, Calls, Leads, Pipeline, Email, Scripts, Content, Clients with Settings at the foot (no Stats)', await page.evaluate(() => [...document.querySelectorAll('.nav a')].map((a) => a.textContent.trim()).join('|') === 'Today|Calls|Leads|Pipeline|Email|Scripts|Content|Clients' && !!document.querySelector('.rail-foot a[href="#/settings"]')), 1);
     check('after setting a password the app opens on Today', await page.evaluate(() => location.hash === '#/today' && document.title.startsWith('Today')), await page.evaluate(() => location.hash));
 
     /* ---------- many follow-ups, made through the app itself ---------- */

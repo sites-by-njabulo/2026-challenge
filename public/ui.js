@@ -45,6 +45,7 @@ const ICONS = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   group: '<circle cx="9" cy="9" r="3"/><circle cx="17" cy="10" r="2.4"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M15 15c3 0 6 1.5 6 4"/>',
   text: '<path d="M4 5h16v12H8l-4 3z"/><path d="M8 10h8M8 13h5"/>',
+  film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4-4"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   check: '<path d="m5 12 5 5 9-10"/>',
@@ -123,7 +124,7 @@ let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 export async function api(method, path, body) {
   // reads that depend on "now" use this browser's clock, so what you see always matches your own screen
-  if ((/^\/api\/(today|calls|followups|pipeline|stats|outreach|email|booked)(\/|\?|$)/.test(path) || /^\/api\/leads\/\d+\/contacts/.test(path)) && !/[?&]now=/.test(path)) path += (path.includes('?') ? '&' : '?') + 'now=' + encodeURIComponent(new Date().toISOString());
+  if ((/^\/api\/(today|calls|followups|pipeline|stats|outreach|email|booked|content)(\/|\?|$)/.test(path) || /^\/api\/leads\/\d+\/contacts/.test(path)) && !/[?&]now=/.test(path)) path += (path.includes('?') ? '&' : '?') + 'now=' + encodeURIComponent(new Date().toISOString());
   let res;
   try { res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' }); } catch (e) {
     const err = new Error('No connection. Check your signal and try again.'); err.offline = true; throw err;

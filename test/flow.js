@@ -946,6 +946,139 @@ async function wholeDatabaseText() {
       check('Stats is gone from the navigation and the routes, Scripts is in its place, and the Stats API is untouched', !/\['stats', 'Stats'/.test(appSrc) && !/\n\s*stats: \(\) =>/.test(appSrc) && /\['scripts', 'Scripts', 'text'\]/.test(appSrc) && /scripts: \(\) => import\('\.\/scripts\.js'\)/.test(appSrc) && (await call('GET', '/api/stats')).status === 200, 1);
     }
 
+    /* ---------- the Content page: one post a day to 31 Dec 2026 ---------- */
+    {
+      const at = (iso) => (method, url, body) => call(method, url + (url.includes('?') ? '&' : '?') + 'now=' + encodeURIComponent(iso), body);
+      const T = at('2026-12-03T10:00:00Z'); // Thursday 3 Dec, noon in South Africa
+      await db.run('DELETE FROM content_posts'); await db.run('DELETE FROM content_days');
+      let r = await T('GET', '/api/content');
+      const O = r.json;
+      check('content: it opens on today (3 Dec, my day) with 29 days from 3 to 31 Dec, nothing posted, no streak', r.status === 200 && O.today === '2026-12-03' && O.in_plan && O.days.length === 29 && O.total_days === 29 && O.days[0].day === '2026-12-03' && O.days[28].day === '2026-12-31' && O.posted_days === 0 && O.streak === 0, [O.today, O.days.length]);
+      check('content: the four default platforms are Instagram, YouTube Shorts, TikTok and Facebook', O.platforms.join('|') === 'Instagram|YouTube Shorts|TikTok|Facebook', O.platforms);
+      const dd = (o, day) => o.days.find((d) => d.day === day);
+      check('content: Saturday 5 Dec is a content day with Script and Film, Sunday 6 Dec with Script, Film and Edit, weekdays have no checklist', dd(O, '2026-12-05').content_day && dd(O, '2026-12-05').steps.map((s) => s.label).join(',') === 'Script,Film' && dd(O, '2026-12-06').steps.map((s) => s.label).join(',') === 'Script,Film,Edit' && O.days.filter((d) => d.weekday >= 1 && d.weekday <= 5).every((d) => !d.content_day && d.steps.length === 0), 1);
+      check('content: with nothing in the plan, no day has a topic (nothing is invented)', O.days.every((d) => d.posts.length === 0), 1);
+      check('content: "ready for next week" looks at the coming Monday to Sunday (7 to 13 Dec): 0 of 7 to start', O.ready.from === '2026-12-07' && O.ready.to === '2026-12-13' && O.ready.done === 0 && O.ready.of === 7, O.ready);
+
+      /* dates and fields validate */
+      const bads = [];
+      for (const day of ['2026-02-30', '2026-12-32', '12/04/2026', 'tomorrow', '', '2026-12-02', '2027-01-01', null]) { const x = await T('POST', '/api/content/posts', { day, title: 'x' }); if (x.status !== 400) bads.push([day, x.status]); }
+      check('content: a date that is not real, or is outside 3 to 31 Dec 2026, is refused with 400', bads.length === 0, bads);
+      check('content: a post needs a topic, and a wrong status is refused', (await T('POST', '/api/content/posts', { day: '2026-12-04', title: '  ' })).status === 400 && (await T('POST', '/api/content/posts', { day: '2026-12-04', title: 'x', status: 'live' })).status === 400, 1);
+      check('content: nothing was saved by those refused calls', (await db.get('SELECT COUNT(*) AS n FROM content_posts')).n === 0, 1);
+
+      /* create, move along and back */
+      r = await T('POST', '/api/content/posts', { day: '2026-12-03', title: 'Why reviews matter', hook: 'Your rivals have 200 reviews.' });
+      const P = r.json.post;
+      check('content: a new post starts at Idea and its next step is "Script it"', r.status === 200 && P.status === 'idea' && P.next_label === 'Script it' && P.position === 0 && P.hook === 'Your rivals have 200 reviews.' && P.can_back === false && r.json.overview.days[0].posts.length === 1, r.json);
+      const labels = [P.next_label];
+      const seq = [];
+      for (let i = 0; i < 4; i++) { const x = await T('PATCH', '/api/content/posts/' + P.id, { move: 'next' }); seq.push(x.json.post.status); labels.push(x.json.post.next_label); }
+      check('content: one tap moves it Idea, Script, Filmed, Edited, Posted, and the buttons read Script it, Film it, Edit it, Post it', seq.join(',') === 'script,filmed,edited,posted' && labels.slice(0, 4).join(',') === 'Script it,Film it,Edit it,Post it' && labels[4] === null, [seq, labels]);
+      r = await T('PATCH', '/api/content/posts/' + P.id, { move: 'next' });
+      check('content: a posted post cannot move on (409)', r.status === 409, r.status);
+      r = await T('GET', '/api/content');
+      check('content: Posted today counts: 1 of 29 days and a streak of 1', r.json.posted_days === 1 && r.json.streak === 1, [r.json.posted_days, r.json.streak]);
+      const back = [];
+      for (let i = 0; i < 4; i++) back.push((await T('PATCH', '/api/content/posts/' + P.id, { move: 'back' })).json.post.status);
+      check('content: it can go back a step at a time, down to Idea', back.join(',') === 'edited,filmed,script,idea', back);
+      check('content: going back from Idea is refused (409), a bad move is 400', (await T('PATCH', '/api/content/posts/' + P.id, { move: 'back' })).status === 409 && (await T('PATCH', '/api/content/posts/' + P.id, { move: 'sideways' })).status === 400, 1);
+      check('content: back at Idea the day no longer counts as posted', (await T('GET', '/api/content')).json.posted_days === 0, 1);
+      r = await T('PATCH', '/api/content/posts/' + P.id, { title: 'Reviews', link: 'Getting reviews - final.mp4', platforms: ['Instagram', 'TikTok'] });
+      check('content: title, link or file name and platform ticks can be edited', r.status === 200 && r.json.post.title === 'Reviews' && r.json.post.link === 'Getting reviews - final.mp4' && r.json.post.platforms.join() === 'Instagram,TikTok', r.json.post);
+      r = await T('PATCH', '/api/content/posts/' + P.id, { platforms: ['Instagram'], status: 'edited' });
+      check('content: platform ticks are extra info, they do not change the status', r.json.post.status === 'edited' && r.json.post.platforms.join() === 'Instagram', r.json.post);
+      r = await T('PATCH', '/api/content/posts/' + P.id, { day: '2026-12-02' });
+      check('content: moving a post to a day outside the plan is refused', r.status === 400, r.status);
+
+      /* extras on the same day */
+      r = await T('POST', '/api/content/posts', { day: '2026-12-03', title: 'A second video today' });
+      check('content: a second post on the same day is an extra (position 1) and the main one stays first', r.json.post.position === 1 && r.json.overview.days[0].posts.map((p) => p.title).join('|') === 'Reviews|A second video today', r.json.overview.days[0].posts);
+      r = await T('DELETE', '/api/content/posts/' + r.json.post.id);
+      check('content: a post can be deleted', r.status === 200 && r.json.overview.days[0].posts.length === 1 && (await T('DELETE', '/api/content/posts/999999')).status === 404, r.status);
+      check('content: a post that does not exist is 404', (await T('PATCH', '/api/content/posts/999999', { move: 'next' })).status === 404, 1);
+
+      /* weekend steps */
+      r = await T('PUT', '/api/content/steps', { day: '2026-12-05', step: 'script', done: true });
+      await T('PUT', '/api/content/steps', { day: '2026-12-05', step: 'film', done: true });
+      check('content: Saturday steps can be ticked (Script, Film)', r.status === 200 && dd((await T('GET', '/api/content')).json, '2026-12-05').steps.every((s) => s.done), 1);
+      check('content: Saturday has no Edit step, and a weekday has no checklist (400)', (await T('PUT', '/api/content/steps', { day: '2026-12-05', step: 'edit', done: true })).status === 400 && (await T('PUT', '/api/content/steps', { day: '2026-12-04', step: 'script', done: true })).status === 400, 1);
+      await T('PUT', '/api/content/steps', { day: '2026-12-06', step: 'edit', done: true });
+      r = await T('PUT', '/api/content/steps', { day: '2026-12-06', step: 'film', done: true });
+      check('content: Sunday steps are Script, Film, Edit and each one is its own tick', dd(r.json.overview, '2026-12-06').steps.map((s) => s.key + ':' + s.done).join() === 'script:false,film:true,edit:true', dd(r.json.overview, '2026-12-06').steps);
+      r = await T('PUT', '/api/content/steps', { day: '2026-12-06', step: 'film', done: false });
+      check('content: a step can be unticked', dd(r.json.overview, '2026-12-06').steps.map((s) => s.done).join() === 'false,false,true', 1);
+      check('content: ticking steps does not make a post, so no day gets an invented topic', (await db.get("SELECT COUNT(*) AS n FROM content_posts WHERE day IN ('2026-12-05', '2026-12-06')")).n === 0, 1);
+
+      /* platforms setting */
+      r = await T('PUT', '/api/content/platforms', { platforms: [' Instagram ', 'TikTok', 'tiktok', '', 'LinkedIn'] });
+      check('content: the platforms he posts to can be changed (trimmed, no repeats)', r.status === 200 && r.json.overview.platforms.join() === 'Instagram,TikTok,LinkedIn' && (await T('GET', '/api/content')).json.platforms.join() === 'Instagram,TikTok,LinkedIn', r.json);
+      check('content: at least one platform must stay, and a list is needed', (await T('PUT', '/api/content/platforms', { platforms: [] })).status === 400 && (await T('PUT', '/api/content/platforms', { platforms: 'x' })).status === 400, 1);
+      await T('PUT', '/api/content/platforms', { platforms: ['Instagram', 'YouTube Shorts', 'TikTok', 'Facebook'] });
+
+      /* the streak and my day (rolls over at 03:00 SAST) */
+      await db.run('DELETE FROM content_posts');
+      const mkp = async (day, status) => (await T('POST', '/api/content/posts', { day, title: 'T ' + day, status })).json.post;
+      for (const d of ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']) await mkp(d, 'posted');
+      const X = at('2026-12-10T10:00:00Z');
+      check('content: four days posted in a row up to today is a streak of 4', (await X('GET', '/api/content')).json.streak === 4, 1);
+      const p10 = (await db.get("SELECT id FROM content_posts WHERE day = '2026-12-10'")).id;
+      await X('PATCH', '/api/content/posts/' + p10, { move: 'back' });
+      check('content: if today is not posted yet the streak still counts yesterday back (3), the morning is not zero', (await X('GET', '/api/content')).json.streak === 3, 1);
+      const p08 = (await db.get("SELECT id FROM content_posts WHERE day = '2026-12-08'")).id;
+      await X('PATCH', '/api/content/posts/' + p08, { move: 'back' });
+      await X('PATCH', '/api/content/posts/' + p10, { move: 'next' });
+      check('content: a missed day breaks the streak (today and yesterday posted, the day before missed = 2)', (await X('GET', '/api/content')).json.streak === 2, 1);
+      const late = at('2026-12-09T23:30:00Z'); // 01:30 in South Africa on the 10th: still the 9th for him
+      check('content: at 01:30 SAST on the 10th it is still his 9th (day starts at 3 AM)', (await late('GET', '/api/content')).json.today === '2026-12-09', 1);
+      check('content: Posted counts every day with a Posted post (4 of 29 here, one was set back to Edited so 3)', (await X('GET', '/api/content')).json.posted_days === 3, 1);
+
+      /* ready for next week */
+      await db.run('DELETE FROM content_posts');
+      await mkp('2026-12-07', 'edited'); await mkp('2026-12-08', 'posted'); await mkp('2026-12-09', 'filmed'); await mkp('2026-12-09', 'edited'); await mkp('2026-12-13', 'edited');
+      let g = (await T('GET', '/api/content')).json;
+      check('content: ready for next week counts days with an Edited or Posted post in 7 to 13 Dec (Mon, Tue, Wed via the extra, Sun = 4 of 7)', g.ready.done === 4 && g.ready.of === 7, g.ready);
+      g = (await at('2026-12-06T10:00:00Z')('GET', '/api/content')).json;
+      check('content: on the Sunday the coming Monday is tomorrow (same 7 to 13 Dec)', g.ready.from === '2026-12-07' && g.ready.done === 4, g.ready);
+      g = (await at('2026-12-07T10:00:00Z')('GET', '/api/content')).json;
+      check('content: on the Monday it already looks at the next week (14 to 20 Dec, 0 of 7)', g.ready.from === '2026-12-14' && g.ready.done === 0 && g.ready.of === 7, g.ready);
+      g = (await at('2026-12-27T10:00:00Z')('GET', '/api/content')).json;
+      check('content: the last week only counts the days that are in the plan (28 to 31 Dec = 0 of 4)', g.ready.from === '2026-12-28' && g.ready.of === 4, g.ready);
+      g = (await at('2026-12-29T10:00:00Z')('GET', '/api/content')).json;
+      check('content: after that there is no next week to count (0 days)', g.ready.of === 0, g.ready);
+
+      /* the seed button */
+      await db.run('DELETE FROM content_posts');
+      r = await T('POST', '/api/content/seed');
+      const sdays = r.json.added.map((a) => a.day);
+      check('content: the seed puts the 12 finished videos on the next 12 free days from tomorrow (4 to 15 Dec) as Edited, today stays empty', r.status === 200 && r.json.added.length === 12 && sdays[0] === '2026-12-04' && sdays[11] === '2026-12-15' && r.json.overview.days[0].posts.length === 0 && r.json.overview.days.slice(1, 13).every((d) => d.posts.length === 1 && d.posts[0].status === 'edited'), r.json.added);
+      check('content: the newest videos come first', r.json.added[0].title === 'Multiple Google Business Profiles' && r.json.added[1].title === 'Three Google ranking factors' && r.json.added[11].title === 'Google profile performance', r.json.added.map((a) => a.title));
+      check('content: each seeded video keeps its folder name as the topic and as the file name', r.json.overview.days[1].posts[0].title === 'Multiple Google Business Profiles' && r.json.overview.days[1].posts[0].link === 'Multiple Google Business Profiles', r.json.overview.days[1].posts[0]);
+      r = await T('POST', '/api/content/seed');
+      check('content: pressing it again adds nothing (no repeats)', r.json.added.length === 0 && r.json.already_in_plan === 12 && (await db.get('SELECT COUNT(*) AS n FROM content_posts')).n === 12, r.json.added);
+      await db.run('DELETE FROM content_posts');
+      const keep1 = await mkp('2026-12-05', 'idea'); const keep2 = await mkp('2026-12-07', 'script'); const keep3 = await mkp('2026-12-20', 'idea');
+      await db.run("UPDATE content_posts SET title = 'Getting reviews' WHERE id = ?", keep3.id);
+      await db.run("UPDATE content_posts SET title = 'My own topic', hook = 'keep me' WHERE id = ?", keep1.id);
+      r = await T('POST', '/api/content/seed');
+      const days2 = r.json.added.map((a) => a.day);
+      check('content: the seed skips days that already have a topic and does not overwrite them', days2.join() === '2026-12-04,2026-12-06,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-12,2026-12-13,2026-12-14,2026-12-15,2026-12-16' && r.json.added.length === 11, days2);
+      const kept = await db.all('SELECT * FROM content_posts WHERE id IN (?, ?, ?) ORDER BY id', keep1.id, keep2.id, keep3.id);
+      check('content: the days that had a topic kept their topic, hook and status', kept[0].title === 'My own topic' && kept[0].hook === 'keep me' && kept[0].status === 'idea' && kept[1].title === 'T 2026-12-07' && kept[1].status === 'script' && kept[2].title === 'Getting reviews', kept);
+      check('content: a video that is already in the plan under its name is not added a second time', r.json.already_in_plan === 1 && (await db.get("SELECT COUNT(*) AS n FROM content_posts WHERE lower(title) = 'getting reviews'")).n === 1, r.json.already_in_plan);
+      await db.run('DELETE FROM content_posts');
+      r = await at('2026-12-28T10:00:00Z')('POST', '/api/content/seed');
+      check('content: when the plan runs out of days the rest are left out and reported (29, 30, 31 Dec = 3 added, 9 left)', r.json.added.map((a) => a.day).join() === '2026-12-29,2026-12-30,2026-12-31' && r.json.no_room === 9, r.json);
+      await db.run('DELETE FROM content_posts'); await db.run('DELETE FROM content_days');
+
+      /* the table, no session */
+      const rlsC = await db.all("SELECT relname FROM pg_class WHERE relkind = 'r' AND relname IN ('content_posts', 'content_days') AND relrowsecurity");
+      check('content: Row Level Security is on for both new tables, with no policies', rlsC.length === 2 && (await db.get("SELECT COUNT(*) AS n FROM pg_policies WHERE tablename IN ('content_posts', 'content_days')")).n === 0, rlsC);
+      check('content: the table has the columns id, day, title, hook, status, link, platforms, position, created_at, updated_at', (await db.all("SELECT column_name FROM information_schema.columns WHERE table_name = 'content_posts'")).map((x) => x.column_name).sort().join() === 'created_at,day,hook,id,link,platforms,position,status,title,updated_at', 1);
+      const anonC = await call('GET', '/api/content', null, { noCookie: true });
+      check('content: with no session every content route says 401', anonC.status === 401 && (await call('POST', '/api/content/seed', null, { noCookie: true })).status === 401 && (await call('POST', '/api/content/posts', { day: '2026-12-04', title: 'x' }, { noCookie: true })).status === 401, anonC.status);
+    }
+
     /* ---------- clients, the client portal and the onboarding form ---------- */
     {
       const Form = require('../public/onboarding-form.js');
@@ -1018,7 +1151,7 @@ async function wholeDatabaseText() {
       check('/api/me tells the owner they are the owner', r.json.role === 'owner', r.json);
 
       // ---- separation: a client session on owner routes ----
-      const ownerGets = ['/api/leads', '/api/leads/1', '/api/today', '/api/calls', '/api/followups', '/api/pipeline', '/api/stats', '/api/email', '/api/settings', '/api/facets', '/api/export/leads.csv', '/api/export/all.zip', '/api/zapmail/status', '/api/clients', '/api/clients/' + A.client.id, '/api/clients/' + B.client.id, '/api/calls/history', '/api/outreach/day', '/api/calls/day', '/api/booked', '/api/booked/due-count', '/api/booked/lead/1', '/api/booked/messages?lead_id=1'];
+      const ownerGets = ['/api/leads', '/api/leads/1', '/api/today', '/api/calls', '/api/followups', '/api/pipeline', '/api/stats', '/api/email', '/api/settings', '/api/facets', '/api/export/leads.csv', '/api/export/all.zip', '/api/zapmail/status', '/api/clients', '/api/clients/' + A.client.id, '/api/clients/' + B.client.id, '/api/calls/history', '/api/outreach/day', '/api/calls/day', '/api/booked', '/api/booked/due-count', '/api/booked/lead/1', '/api/booked/messages?lead_id=1', '/api/content'];
       let leaked = [];
       for (const u of ownerGets) { const x = await ca('GET', u); if (x.status !== 403) leaked.push([u, x.status]); }
       check('a client session gets 403 on every owner GET route', leaked.length === 0, leaked);
@@ -1027,9 +1160,11 @@ async function wholeDatabaseText() {
         ['POST', '/api/import/commit', { rows: [] }], ['POST', '/api/demo/clear', { confirm: 'DELETE DEMO' }], ['POST', '/api/clients', { name: 'a', business_name: 'b', email: 'c@d.ef' }], ['PATCH', '/api/clients/' + A.client.id, { notes: 'hi' }],
         ['DELETE', '/api/clients/' + B.client.id], ['POST', '/api/clients/' + B.client.id + '/invite'], ['POST', '/api/clients/' + A.client.id + '/disable'], ['POST', '/api/clients/' + A.client.id + '/messages', { body: 'x' }],
         ['POST', '/api/clients/' + A.client.id + '/tasks', { title: 'x' }], ['PATCH', '/api/client-tasks/' + det.tasks[0].id, { done: true }], ['PATCH', '/api/client-stages/' + det.stages[2].id, { status: 'current' }], ['POST', '/api/clients/' + A.client.id + '/form/reopen'], ['PUT', '/api/zapmail/key', { key: 'x' }],
-        ['POST', '/api/booked/calls', { lead_id: 1, call_local: '2027-01-05T10:00' }], ['PATCH', '/api/booked/calls/1', { status: 'done' }], ['POST', '/api/booked/messages', { lead_id: 1, situation: 'maybe', body: 'x' }], ['PATCH', '/api/booked/messages/1', { status: 'sent' }]];
+        ['POST', '/api/booked/calls', { lead_id: 1, call_local: '2027-01-05T10:00' }], ['PATCH', '/api/booked/calls/1', { status: 'done' }], ['POST', '/api/booked/messages', { lead_id: 1, situation: 'maybe', body: 'x' }], ['PATCH', '/api/booked/messages/1', { status: 'sent' }],
+        ['POST', '/api/content/posts', { day: '2026-12-04', title: 'x' }], ['PATCH', '/api/content/posts/1', { move: 'next' }], ['DELETE', '/api/content/posts/1'], ['PUT', '/api/content/steps', { day: '2026-12-05', step: 'script', done: true }], ['PUT', '/api/content/platforms', { platforms: ['x'] }], ['POST', '/api/content/seed']];
       for (const [m, u, b] of ownerWrites) { const x = await ca(m, u, b); if (x.status !== 403) leaked.push([m, u, x.status]); }
       check('a client session gets 403 on every owner write route', leaked.length === 0, leaked);
+      check('content: the client attempts changed nothing in the content tables', (await db.get('SELECT COUNT(*) AS n FROM content_posts')).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM content_days')).n === 0, 1);
       check('the owner data was not changed by those attempts', (await own('GET', '/api/clients/' + A.client.id)).json.client.notes == null && (await own('GET', '/api/leads?limit=1')).json.total >= 10, 1);
       // the other way round and with no session
       leaked = [];

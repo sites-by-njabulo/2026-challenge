@@ -15,6 +15,7 @@ const PAGES = {
   lead: () => import('./lead.js').then((m) => m.renderLead),
   pipeline: () => import('./stats.js').then((m) => m.renderPipeline),
   scripts: () => import('./scripts.js').then((m) => m.renderScripts),
+  content: () => import('./content.js').then((m) => m.renderContent),
   settings: () => import('./settings.js').then((m) => m.renderSettings),
   import: () => import('./import.js').then((m) => m.renderImport),
   clients: () => import('./clients.js').then((m) => m.renderClients),
@@ -24,7 +25,7 @@ const PAGES = {
 /* a deep link or a pinned screen starts fetching its code right away, in parallel with the login check */
 { const first = location.hash.split('?')[0].split('/')[1]; if (PAGES[first]) PAGES[first]().catch(() => {}); }
 
-const NAV = [['today', 'Today', 'today'], ['calls', 'Calls', 'phone'], ['leads', 'Leads', 'leads'], ['pipeline', 'Pipeline', 'pipeline'], ['email', 'Email', 'mail'], ['scripts', 'Scripts', 'text'], ['clients', 'Clients', 'group']];
+const NAV = [['today', 'Today', 'today'], ['calls', 'Calls', 'phone'], ['leads', 'Leads', 'leads'], ['pipeline', 'Pipeline', 'pipeline'], ['email', 'Email', 'mail'], ['scripts', 'Scripts', 'text'], ['content', 'Content', 'film'], ['clients', 'Clients', 'group']];
 
 function brand() { return h('div', { class: 'brand' }, h('span', { class: 'lamp on' }), 'Lead Tracker'); }
 
@@ -100,7 +101,7 @@ async function route() {
   page.classList.add('loading');
   const current = name === 'lead' || name === 'import' ? 'leads' : name === 'client' ? 'clients' : name === 'followups' ? 'today' : name;
   document.querySelectorAll('.nav a').forEach((a) => { if (a.dataset.nav === current) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  document.title = ({ today: 'Today', calls: 'Calls', email: 'Email', followups: 'Follow-ups', leads: 'Leads', lead: 'Lead', pipeline: 'Pipeline', scripts: 'Scripts', settings: 'Settings', import: 'Import', clients: 'Clients', client: 'Client' }[name] || 'Lead Tracker') + ' · Lead Tracker';
+  document.title = ({ today: 'Today', calls: 'Calls', email: 'Email', followups: 'Follow-ups', leads: 'Leads', lead: 'Lead', pipeline: 'Pipeline', scripts: 'Scripts', content: 'Content', settings: 'Settings', import: 'Import', clients: 'Clients', client: 'Client' }[name] || 'Lead Tracker') + ' · Lead Tracker';
   const ctx = { logout };
   try {
     let c;
