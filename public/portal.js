@@ -9,14 +9,14 @@ import { guidesSection, guidesStatus, renderGuideScreen } from './guides-view.js
 const F = window.OnboardingForm;
 const CT = window.ContractText; // CT.CONTRACT_AFTER_FORM decides the order of Step 1 and Step 2
 
-/* The portal has its own look (portal.css, his petrol blue brand, Archivo Black + Manrope). It is only loaded here, so the owner screens never change. */
+/* The portal has its own look (portal.css, his petrol blue brand, Manrope, flat and calm like a Notion page). It is only loaded here, so the owner screens never change. */
 function loadSkin() {
   if (!document.getElementById('portal-skin-css')) {
     const add = (attrs) => { const l = document.createElement('link'); for (const [k, v] of Object.entries(attrs)) l.setAttribute(k, v); document.head.append(l); };
-    add({ id: 'portal-skin-css', rel: 'stylesheet', href: '/portal.css?v=2' });
+    add({ id: 'portal-skin-css', rel: 'stylesheet', href: '/portal.css?v=3' });
     add({ rel: 'preconnect', href: 'https://fonts.googleapis.com' });
     add({ rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' });
-    add({ rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Archivo+Black&family=Manrope:wght@400;500;600;700;800&display=swap' });
+    add({ rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap' });
   }
   document.body.classList.add('portal-on');
 }
