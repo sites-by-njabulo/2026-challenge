@@ -18,13 +18,13 @@
   const CHANNEL_LABEL = Object.fromEntries(CHANNELS.map((c) => [c.id, c.label]));
 
   const OUTCOME_LABEL = {
-    no_answer: 'No answer', voicemail: 'Voicemail', gatekeeper: 'Gatekeeper', hung_up: 'Hung up', call_failed: 'Call failed',
+    no_answer: 'No answer', voicemail: 'Voicemail', gatekeeper: 'Gatekeeper', hung_up: 'Hung up', call_failed: 'Call failed', mistake: 'Mistake',
     spoke_to_owner: 'Spoke to owner', not_interested: 'Not interested',
     send_info: 'Send info', booked: 'Booked', sent: 'Sent', posted: 'Posted',
     replied: 'Replied', bounced: 'Bounced',
   };
   const OUTCOMES = {
-    call: ['no_answer', 'voicemail', 'gatekeeper', 'hung_up', 'call_failed', 'spoke_to_owner', 'not_interested', 'send_info', 'booked'],
+    call: ['no_answer', 'voicemail', 'gatekeeper', 'hung_up', 'call_failed', 'mistake', 'spoke_to_owner', 'not_interested', 'send_info', 'booked'],
     instagram_dm: ['sent', 'replied', 'not_interested', 'booked'],
     facebook_dm: ['sent', 'replied', 'not_interested', 'booked'],
     facebook_group: ['posted', 'replied', 'not_interested', 'booked'],
@@ -38,8 +38,8 @@
   const CONVERSATION_OUTCOMES = ['spoke_to_owner', 'send_info', 'booked', 'not_interested'];
   // the call never connected (the phone did not ring), so it is logged but is not a dial
   const NOT_A_DIAL = ['call_failed'];
-  // someone at the business picked up (a gatekeeper and a hang-up count, a voicemail does not)
-  const REACHED_OUTCOMES = ['gatekeeper', 'hung_up', 'spoke_to_owner', 'send_info', 'booked', 'not_interested'];
+  // someone at the business picked up (a gatekeeper, a hang-up and a call I fumbled count, a voicemail does not)
+  const REACHED_OUTCOMES = ['gatekeeper', 'hung_up', 'mistake', 'spoke_to_owner', 'send_info', 'booked', 'not_interested'];
   // the call went well: they asked for info or booked
   const GOOD_OUTCOMES = ['send_info', 'booked'];
   // filter groups for follow-ups, by the channel of the last contact
@@ -64,7 +64,7 @@
 
   // days until the next follow-up after an outcome (business days). null = none
   const FOLLOWUP_DAYS = {
-    no_answer: 2, voicemail: 3, gatekeeper: 1, hung_up: 3, call_failed: 1, spoke_to_owner: 3, send_info: 2,
+    no_answer: 2, voicemail: 3, gatekeeper: 1, hung_up: 3, call_failed: 1, mistake: 7, spoke_to_owner: 3, send_info: 2,
     sent: 3, posted: 3, replied: 1, bounced: null, booked: null, not_interested: null,
   };
 

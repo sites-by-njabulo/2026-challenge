@@ -278,6 +278,9 @@ async function wholeDatabaseText() {
     r = await call('POST', `/api/leads/${failLead}/contacts`, { channel: 'call', outcome: 'call_failed' });
     check('"Call failed" is a valid call outcome with a follow-up for the next working day', r.status === 200 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.json.followup)), r.json);
     check('"Call failed" is not counted as a dial', (await call('GET', '/api/calls?period=today')).json.dials_today === dialsBefore, dialsBefore);
+    const mistakeLead = (await call('POST', '/api/leads', { business_name: 'Mistake Co', phone: '(555) 777-0303', city: 'Oopstown', state: 'OH' })).json.lead.id;
+    r = await call('POST', `/api/leads/${mistakeLead}/contacts`, { channel: 'call', outcome: 'mistake', note: 'I fumbled it' });
+    check('"Mistake" is a valid call outcome, counts as a dial and sets a follow-up', r.status === 200 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.json.followup)) && (await call('GET', '/api/calls?period=today')).json.dials_today === dialsBefore + 1, r.json);
 
     /* ---------- follow-ups page: many leads ---------- */
     const todayKey = (await call('GET', '/api/today')).json.progress.today;
@@ -305,7 +308,7 @@ async function wholeDatabaseText() {
 
     /* ---------- calls page: numbers and scoreboard ---------- */
     const cs0 = (await call('GET', '/api/calls?period=today')).json;
-    check('calls: totals include contacts reached, owner conversations, good conversations and the rates', ['dials', 'reached', 'owner', 'good', 'meetings', 'pickup_rate', 'owner_rate', 'booking_rate'].every((k) => k in cs0.totals) && cs0.outcomes.length === 9, cs0.totals);
+    check('calls: totals include contacts reached, owner conversations, good conversations and the rates', ['dials', 'reached', 'owner', 'good', 'meetings', 'pickup_rate', 'owner_rate', 'booking_rate'].every((k) => k in cs0.totals) && cs0.outcomes.length === 10, cs0.totals);
     const day0 = (await call('GET', '/api/calls/day')).json;
     check('scoreboard: today has auto counts, adjustments and totals', day0.is_today && day0.totals.calls === day0.auto.calls + day0.adj.calls && 'reached' in day0.totals && 'good' in day0.totals, day0);
     let day1 = (await call('PUT', '/api/calls/day', { day: day0.day, field: 'calls', value: day0.totals.calls + 30 })).json;
