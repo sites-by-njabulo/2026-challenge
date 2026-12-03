@@ -477,7 +477,7 @@ async function followupsData(now, q) {
 /* ---------- Calls: scoreboard (your Cold Call Tracker model) ---------- */
 const COUNT_FIELDS = { calls: 'calls_adj', reached: 'reached_adj', owner: 'owner_adj', good: 'good_adj' };
 const autoCounts = (calls) => ({
-  calls: calls.length,
+  calls: calls.filter((c) => !Lib.NOT_A_DIAL.includes(c.outcome)).length, // a call that never rang is logged but is not a dial
   reached: calls.filter((c) => Lib.REACHED_OUTCOMES.includes(c.outcome)).length,
   owner: calls.filter((c) => Lib.CONVERSATION_OUTCOMES.includes(c.outcome)).length,
   good: calls.filter((c) => Lib.GOOD_OUTCOMES.includes(c.outcome)).length,
@@ -553,7 +553,7 @@ async function outreachDay(day, now) {
   const callRow = await dayRow(day);
   const items = OUTREACH.map((o) => {
     // a call is any call you logged; a DM or an email counts when you logged it as Sent
-    const auto = rows.filter((c) => c.channel === o.channel && (o.channel === 'call' || c.outcome === 'sent')).length;
+    const auto = rows.filter((c) => c.channel === o.channel && (o.channel === 'call' ? !Lib.NOT_A_DIAL.includes(c.outcome) : c.outcome === 'sent')).length;
     const adj = o.key === 'call' ? callRow.calls_adj : adjRows[o.key] || 0;
     return { key: o.key, label: o.label, auto, adj, total: Math.max(0, auto + adj) };
   });
@@ -615,6 +615,7 @@ async function callsData(now, period, readyLimit, laterLimit) {
     if (!z) continue;
     const hr = Lib.parts(new Date(c.at), z).hour;
     const key = hr >= 8 && hr < 21 ? hr : -1;
+    if (Lib.NOT_A_DIAL.includes(c.outcome)) continue;
     const o = hours[key] || (hours[key] = { hour: key, dials: 0, reached: 0 });
     o.dials++; if (Lib.REACHED_OUTCOMES.includes(c.outcome)) o.reached++;
   }
