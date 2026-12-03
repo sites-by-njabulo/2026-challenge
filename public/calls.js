@@ -2,7 +2,7 @@ import { h, Lib, icon, api, toast, fmtDay, pct, debounce, autoRefresh } from './
 import { queueRow, closedRow, noTzRow } from './rows.js';
 
 const PAGE = 20;
-const ui = { tab: 'queue', period: 'today', day: null, limit: PAGE };
+const ui = { tab: 'queue', period: 'today', day: null, limit: PAGE, laterLimit: 30, laterOpen: true };
 const hourLabel = (hr) => ((hr % 12) || 12) + (hr < 12 ? ' AM' : ' PM');
 
 function dialsMeter(value, target) {
@@ -26,7 +26,7 @@ export async function renderCalls(view) {
   view.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Calls'), h('p', { class: 'sub' }, 'Who to call right now, your daily scoreboard, and how your calling is going.'))), body);
 
   async function load() {
-    try { data = await api('GET', '/api/calls?period=' + ui.period + '&ready_limit=' + ui.limit); } catch (e) { toast(e.message, { error: true }); return; }
+    try { data = await api('GET', '/api/calls?period=' + ui.period + '&ready_limit=' + ui.limit + '&later_limit=' + ui.laterLimit); } catch (e) { toast(e.message, { error: true }); return; }
     draw();
   }
 
@@ -47,8 +47,11 @@ export async function renderCalls(view) {
       q.ready.length ? h('ul', { class: 'ledger' }, ...q.ready.map((l) => queueRow(l, now, data.window, ctx))) : h('div', { class: 'empty' }, q.later_total || q.no_tz_total ? 'No one is in the calling window right now. The next leads open soon, see below.' : 'No leads with a phone number to call. Add leads or import a CSV.'),
       q.ready_total > q.ready.length ? h('div', { style: 'padding-top:20px' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { ui.limit += PAGE; load(); } }, 'Show ' + Math.min(PAGE, q.ready_total - q.ready.length) + ' more')) : null));
     if (q.later_total) {
-      out.push(h('details', { class: 'fold section' }, h('summary', null, h('span', null, 'Outside calling hours'), h('span', { class: 'count mono' }, q.later_total)),
-        h('div', { class: 'fold-body' }, h('ul', { class: 'ledger' }, ...q.later.map((l) => closedRow(l, now, data.window))))));
+      const det = h('details', { class: 'fold section', ontoggle: () => { ui.laterOpen = det.open; } }, h('summary', null, h('span', null, 'Outside calling hours'), h('span', { class: 'count mono' }, q.later_total)),
+        h('div', { class: 'fold-body' }, h('ul', { class: 'ledger' }, ...q.later.map((l) => closedRow(l, now, data.window))),
+          q.later_total > q.later.length ? h('div', { style: 'padding-top:20px' }, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { ui.laterLimit += 50; load(); } }, 'Show ' + Math.min(50, q.later_total - q.later.length) + ' more (' + (q.later_total - q.later.length) + ' left)')) : null));
+      if (ui.laterOpen) det.open = true;
+      out.push(det);
     }
     if (q.no_tz_total) {
       out.push(h('details', { class: 'fold section' }, h('summary', null, h('span', null, 'Need a time zone before they can be called'), h('span', { class: 'count mono' }, q.no_tz_total)),

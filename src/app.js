@@ -551,7 +551,7 @@ async function setOutreach(b, now) {
 }
 
 /* Calls page: the call queue and the numbers that matter for calling. */
-async function callsData(now, period, readyLimit) {
+async function callsData(now, period, readyLimit, laterLimit) {
   const s = await getSettings();
   const today = myDay(now, s);
   const cands = (await db.all(LEAD_LIST_SQL + ` WHERE ${CALL_ELIGIBLE} AND (l.next_followup IS NULL OR l.next_followup <= ?)`, today)).map((r) => leadLite(r, now, s, true));
@@ -603,7 +603,7 @@ async function callsData(now, period, readyLimit) {
     now: now.toISOString(), today, period: per, window: { start: s.call_window_start, end: s.call_window_end },
     dials_today: dayTot(today).calls, target: s.daily_call_target, totals, adjusted_days: adjustedDays, outcomes, daily, by_hour,
     show_rate: { shows, noshows, rate: shows + noshows ? shows / (shows + noshows) : null },
-    queue: { ready_total: ready.length, ready: ready.slice(0, rl), later_total: later.length, later: later.slice(0, 30), no_tz_total: noTz.length, no_tz: noTz.slice(0, 30) },
+    queue: { ready_total: ready.length, ready: ready.slice(0, rl), later_total: later.length, later: later.slice(0, Math.min(Number(laterLimit) || 30, 400)), no_tz_total: noTz.length, no_tz: noTz.slice(0, 30) },
   };
 }
 
@@ -1212,7 +1212,7 @@ route('PUT', '/api/leads/:id/deal', (c) => putDeal(Number(c.params.id), c.body))
 /* views */
 route('GET', '/api/today', (c) => todayData(nowFrom(c.query), c.query.follow_limit));
 route('GET', '/api/followups', (c) => followupsData(nowFrom(c.query), c.query));
-route('GET', '/api/calls', (c) => callsData(nowFrom(c.query), c.query.period, c.query.ready_limit));
+route('GET', '/api/calls', (c) => callsData(nowFrom(c.query), c.query.period, c.query.ready_limit, c.query.later_limit));
 route('GET', '/api/outreach/day', async (c) => outreachDay(c.query.day || myDay(nowFrom(c.query), await getSettings()), nowFrom(c.query)));
 route('PUT', '/api/outreach/day', (c) => setOutreach(c.body, nowFrom(c.query)));
 route('GET', '/api/calls/day', async (c) => dayData(c.query.day || myDay(nowFrom(c.query), await getSettings()), nowFrom(c.query)));
