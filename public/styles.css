@@ -523,3 +523,60 @@ dialog.peek { width: min(560px, calc(100vw - 24px)); }
 .form-nav { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 30px; }
 .form-later { margin-top: 22px; display: grid; gap: 6px; justify-items: start; }
 .cbox { margin-top: 52px; }
+
+/* ---------- Scripts page: texts, library, booked calls ---------- */
+.nav a { position: relative; }
+.nav-badge { margin-left: auto; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--danger); color: var(--white); font: 600 12px/22px var(--mono); text-align: center; }
+@media (max-width: 860px) { .nav-badge { position: absolute; top: 2px; left: calc(50% + 6px); margin: 0; min-width: 20px; height: 20px; line-height: 20px; font-size: 11px; } }
+.bk-btn { min-height: 44px; }
+.bk-acts { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; }
+.bk-search { display: grid; gap: 6px; }
+.bk-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; border: 1px solid var(--rule); border-radius: 8px; background: var(--white); }
+.bk-results:empty { display: none; }
+.bk-results li { border-bottom: 1px solid var(--rule); }
+.bk-results li:last-child { border-bottom: 0; }
+.bk-result { width: 100%; min-height: 48px; display: grid; gap: 2px; text-align: left; padding: 8px 12px; background: transparent; border: 0; }
+.bk-result:hover { background: var(--wash); }
+.bk-none { padding: 12px; }
+.bk-pick .bk-person { border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--white); padding: 14px 16px; display: grid; gap: 12px; }
+.bk-person-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.bk-person-call { display: grid; gap: 4px; justify-items: start; }
+.bk-person-call .btn { margin-top: 6px; }
+.bk-libbody { display: grid; gap: 14px; padding-top: 14px; }
+.bk-list { display: grid; gap: 22px; }
+.bk-msg { display: grid; gap: 8px; padding-bottom: 20px; border-bottom: 1px solid var(--rule); }
+.bk-msg:last-child { border-bottom: 0; padding-bottom: 0; }
+.bk-msg-head h3 { font-size: 16px; margin: 0; }
+.bk-msg-head .hint { margin: 2px 0 0; }
+.bk-shown { max-height: none; }
+.bk-text, .bk-edit { min-height: 120px; }
+.bk-duebox .bk-steps { margin-top: 12px; }
+.bk-steps { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 12px; }
+.bk-step { border: 1px solid var(--rule); border-radius: var(--radius); background: var(--white); padding: 12px 14px; display: grid; gap: 8px; min-width: 0; }
+.bk-step.st-due { border-color: var(--danger); }
+.bk-step-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bk-dot { width: 10px; height: 10px; border-radius: 50%; background: #9d998a; flex: none; }
+.st-due .bk-dot { background: var(--danger); } .st-sent .bk-dot { background: var(--lamp); } .st-too_late .bk-dot { background: var(--warn); }
+.bk-state { color: var(--muted); font-size: 13.5px; }
+.st-due .bk-state { color: var(--danger); font-weight: 600; }
+.bk-who { display: flex; flex-wrap: wrap; gap: 2px 6px; align-items: baseline; }
+.bk-who a { font-weight: 600; }
+.bk-calls-head { padding: 14px 0 6px; }
+.bk-calllist { display: grid; gap: 18px; padding-top: 12px; }
+.bk-call { border: 1px solid var(--rule-strong); border-radius: var(--radius); background: var(--white); padding: 16px; display: grid; gap: 8px; min-width: 0; }
+.bk-call.passed { border-color: var(--warn); }
+.bk-call-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bk-call-top h3 { font-size: 17px; margin: 0; }
+.bk-times { display: grid; gap: 2px; }
+.bk-lab { display: inline-block; min-width: 84px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+.bk-count { font-weight: 600; padding-top: 2px; }
+.bk-passed { margin: 0; color: var(--warn); font-weight: 600; }
+.bk-pastlist { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.bk-pastlist li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 44px; border-bottom: 1px solid var(--rule); }
+.bk-past { margin-top: 28px; }
+.bk-form { display: grid; gap: 14px; }
+.bk-preview { margin: 0; padding: 10px 12px; background: var(--wash); border-radius: 8px; font-size: 14.5px; line-height: 1.5; }
+dialog.bk-dlg { width: min(520px, calc(100vw - 24px)); }
+@media (max-width: 860px) { dialog.bk-dlg { width: 100vw; } }
+.peek-book { display: flex; }
+.bk-btn[hidden], .bk-acts [hidden] { display: none !important; }

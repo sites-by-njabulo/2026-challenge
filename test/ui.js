@@ -80,7 +80,7 @@ const FIXED_NOW = process.env.FIXED_NOW || '2026-11-25T03:30:00Z'; // 22:30 East
     await page.type('#setup-code', SETUP_TOKEN);
     await page.keyboard.press('Enter');
     await wait('#app');
-    check('the navigation is Today, Calls, Leads, Pipeline, Email, Stats, Clients with Settings at the foot', await page.evaluate(() => [...document.querySelectorAll('.nav a')].map((a) => a.textContent.trim()).join('|') === 'Today|Calls|Leads|Pipeline|Email|Stats|Clients' && !!document.querySelector('.rail-foot a[href="#/settings"]')), 1);
+    check('the navigation is Today, Calls, Leads, Pipeline, Email, Scripts, Clients with Settings at the foot (no Stats)', await page.evaluate(() => [...document.querySelectorAll('.nav a')].map((a) => a.textContent.trim()).join('|') === 'Today|Calls|Leads|Pipeline|Email|Scripts|Clients' && !!document.querySelector('.rail-foot a[href="#/settings"]')), 1);
     check('after setting a password the app opens on Today', await page.evaluate(() => location.hash === '#/today' && document.title.startsWith('Today')), await page.evaluate(() => location.hash));
 
     /* ---------- many follow-ups, made through the app itself ---------- */
@@ -482,8 +482,8 @@ const FIXED_NOW = process.env.FIXED_NOW || '2026-11-25T03:30:00Z'; // 22:30 East
     const impOdds = await page.evaluate(async () => (await (await fetch('/api/leads?q=' + encodeURIComponent('Alpine Gutters'))).json()).rows.map((r) => [r.owner_odds, r.owner_odds_score]).concat((await (await fetch('/api/leads?q=Riverbend')).json()).rows.map((r) => [r.owner_odds, r.owner_odds_score])));
     check('the imported leads kept their odds and scores', JSON.stringify(impOdds) === JSON.stringify([['HIGH', 88], ['MEDIUM', 52]]), impOdds);
 
-    /* ---------- pipeline, stats, settings ---------- */
-    for (const [hash, sel, nm] of [['#/pipeline', '.board', '11-pipeline'], ['#/stats', '.tiles', '12-stats'], ['#/settings', '#s-script', '13-settings']]) {
+    /* ---------- pipeline, settings ---------- */
+    for (const [hash, sel, nm] of [['#/pipeline', '.board', '11-pipeline'], ['#/settings', '#s-script', '13-settings']]) {
       await page.goto(BASE + '/' + hash, { waitUntil: 'domcontentloaded' });
       await wait(sel);
       await sleep(400);
@@ -632,7 +632,7 @@ const FIXED_NOW = process.env.FIXED_NOW || '2026-11-25T03:30:00Z'; // 22:30 East
       const chips = [...document.querySelectorAll('main .chip.odds')]; const chipBad = chips.filter((c) => { const r = c.getBoundingClientRect(); return r.right > document.documentElement.clientWidth || r.width < 20 || !/^Owner odds: (High|Medium|Low)$/.test(c.getAttribute('aria-label') || ''); }).length;
       return { overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth, small, smallInput, chips: chips.length, chipBad };
     };
-    const PHONE_PAGES = [['#/today', '.counter-grid.four', 'today'], ['#/calls', '.meter', 'calls'], ['#/email', '.tiles', 'email'], ['#/followups', '.seg', 'followups'], ['#/leads', 'table.t', 'leads'], [leadHref.slice(leadHref.indexOf('#')), '.lead-grid', 'lead'], ['#/pipeline', '.board', 'pipeline'], ['#/stats', '.tiles', 'stats'], ['#/settings', '#s-script', 'settings'], ['#/import', '#imp-file', 'import']];
+    const PHONE_PAGES = [['#/today', '.counter-grid.four', 'today'], ['#/calls', '.meter', 'calls'], ['#/email', '.tiles', 'email'], ['#/followups', '.seg', 'followups'], ['#/leads', 'table.t', 'leads'], [leadHref.slice(leadHref.indexOf('#')), '.lead-grid', 'lead'], ['#/pipeline', '.board', 'pipeline'], ['#/scripts', '.bk-lib', 'scripts'], ['#/settings', '#s-script', 'settings'], ['#/import', '#imp-file', 'import']];
     const problems = { overflow: {}, small: {}, smallInput: {}, noChip: {}, chipBad: {} };
     const NEEDS_CHIP = ['followups', 'leads', 'lead'];
     for (const [w, hgt] of [[390, 844], [360, 740]]) {

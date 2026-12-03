@@ -24,6 +24,10 @@ const DEFAULTS = {
   objections: "\"Not interested\"\nFair enough. What are you happy with right now? (listen, then) I am not asking you to switch anything, I only want to show you where you show up on Google Maps. Is that worth two minutes?\n\n\"I am busy / on a job\"\nUnderstood, you are on a job. When is a better time, today or tomorrow? I will call you then.\n\n\"Send me an email\"\nHappy to. So it is useful, what is the best address? And quick question first: do most of your jobs come from Google or from referrals?\n\n\"How did you get my number?\"\nFrom your Google Business listing, the number your customers use to reach you.\n\n\"We already have a website / someone does that\"\nGreat, I am not here to replace it. I am looking at where you show up on Google Maps. Who looks after that part?\n\n\"We get enough work from referrals\"\nThat is a good place to be, referrals are the best jobs. Do you ever lose a job because someone searched Google and found someone else first?\n\n\"How much is it?\"\nIt depends on what you need, so I do not want to guess. That is what a short call is for. Can we book 15 minutes?\n\n\"Talk to my partner / I am not the right person\"\nNo problem. Who is the right person, and when is the best time to reach them?",
   call_script:
     'CALL SCRIPT (replace this with yours)\n\nOpening:\n\nHook (needs the verified competitor claim on this lead):\n\nQuestion:\n\nIf they say no:\n\nBooking line:',
+  /* the texts on the Scripts page: one setting per situation (msg_confirm ...), the name that signs them and the optional meeting link */
+  my_name: 'Jay',
+  meeting_link: '',
+  ...Object.fromEntries(Lib.SITUATIONS.map((x) => ['msg_' + x.id, x.text])),
 };
 const NUMERIC = ['daily_call_target', 'daily_dm_target', 'goal_amount', 'call_window_start', 'call_window_end', 'email_daily_per_mailbox', 'day_start_hour'];
 async function getSettings() {
@@ -1169,6 +1173,9 @@ route('PUT', '/api/settings', async (c) => {
     else if (NUMERIC.includes(k)) { const n = Number(v); if (!Number.isFinite(n) || n < 0) throw bad(k + ' must be a number.'); await setSetting(k, n); }
     else if (k === 'goal_date') { if (!isDate(v)) throw bad('Goal date must be a date.'); await setSetting(k, v); }
     else if (k === 'my_timezone') { try { Lib.parts(new Date(), v); } catch (e) { throw bad('Unknown time zone.'); } await setSetting(k, v); }
+    else if (k.startsWith('msg_')) { const t = String(v == null ? '' : v).trim(); if (!t) throw bad('A message cannot be empty. Use Reset to the original if you want the starting text back.'); if (t.length > 1000) throw bad('That message is too long (1,000 characters at most).'); await setSetting(k, t); }
+    else if (k === 'my_name') { const t = String(v == null ? '' : v).trim(); if (!t) throw bad('Put the name you sign your texts with.'); if (t.length > 40) throw bad('That name is too long.'); await setSetting(k, t); }
+    else if (k === 'meeting_link') { const t = String(v == null ? '' : v).trim(); if (t && !/^https?:\/\/\S+$/i.test(t)) throw bad('The meeting link must start with https:// (or leave it empty).'); await setSetting(k, t); }
     else if (k === 'email_checklist') { let a; try { a = JSON.parse(v); if (!Array.isArray(a)) throw new Error('x'); } catch (e) { throw bad('The checklist must be a list.'); } await setSetting(k, JSON.stringify(a)); }
     else await setSetting(k, v);
   }
@@ -1327,6 +1334,8 @@ route('GET', '/api/health', async (c) => {
 }, { open: true });
 
 /* ---------------- clients and the client portal ---------------- */
+/* booked calls and the texts for them (the Scripts page): owner only, like every route that does not say otherwise */
+require('./booked').register({ route, db, HttpError, bad, clean, nowIso, getSettings, nowFrom, getLeadRow });
 require('./clients').register({ route, db, HttpError, bad, clean, isDate, nowIso, hashPassword, verifyPassword, sha, newSession, cookieFlags, clientIp, throttled, noteFailure, safeEqual });
 
 /* ---------------- request handler ---------------- */

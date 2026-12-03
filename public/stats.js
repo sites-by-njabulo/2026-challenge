@@ -1,51 +1,6 @@
-import { h, Lib, api, toast, fmtDay, relDay, money, pct, loc, myTz, statusChip, responsiveFold } from './ui.js';
+import { h, Lib, api, toast, fmtDay, relDay, money, loc } from './ui.js';
 
-/* a section that starts closed on a phone (the long day-by-day tables), open on a wide screen */
-const foldSection = (title, ...kids) => responsiveFold(h('details', { class: 'fold section keep' }, h('summary', null, h('span', null, title)), h('div', { class: 'fold-body' }, ...kids)));
-
-function tiles(items) {
-  return h('div', { class: 'tiles' }, ...items.map(([n, l]) => h('div', { class: 'tile' }, h('div', { class: 'n' }, n), h('div', { class: 'l' }, l))));
-}
-function dataTable(heads, rows, opts) {
-  return h('div', { class: 'table-wrap' }, h('table', { class: 't' + (opts && opts.cards ? ' cards' : '') },
-    h('thead', null, h('tr', null, ...heads.map(([t, r]) => h('th', { class: r ? 'r' : '' }, t)))),
-    h('tbody', null, ...rows.map((cells) => h('tr', null, ...cells.map((c, i) => h('td', { class: heads[i][1] ? 'r' : '', 'data-label': heads[i][0] }, c)))))));
-}
-const barCell = (v, max, alt) => h('span', null, h('span', { class: 'cells-bar' + (alt ? ' alt' : ''), style: 'width:' + Math.round((v / (max || 1)) * 60) + 'px' }), v);
-
-export async function renderStats(view) {
-  let s;
-  try { s = await api('GET', '/api/stats?days=14&weeks=8'); } catch (e) { view.append(h('div', { class: 'empty' }, e.message)); return; }
-  const dmax = Math.max(1, ...s.daily.map((d) => Math.max(d.calls, d.dms)));
-  const wmax = Math.max(1, ...s.weekly.map((d) => Math.max(d.calls, d.dms)));
-  const wkLabel = (k) => 'Week of ' + fmtDay(k).replace(/^\w+ /, '');
-  view.append(
-    h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Stats'), h('p', { class: 'sub' }, 'Days and weeks follow your time zone (' + myTz().split('/').pop().replace('_', ' ') + '). Weeks start on Monday.'))),
-    tiles([[s.totals.leads, 'Leads'], [s.totals.contacted, 'Contacted'], [s.totals.replied, 'Responded'], [s.totals.booked, 'Booked'], [s.totals.closed, 'Closed'],
-      [s.show_rate == null ? 'n/a' : pct(s.show_rate), 'Show rate'], [s.overdue_followups, 'Overdue follow-ups']]),
-    h('p', { class: 'hint' }, s.definitions.responded + ' ' + s.definitions.replies + ' ' + s.definitions.booked),
-
-    foldSection('Last 14 days',
-      dataTable([['Day'], ['Calls', true], ['DMs', true], ['Group', true], ['Email', true], ['Text', true], ['Replies', true], ['Booked', true]],
-        [...s.daily].reverse().map((d) => [d.day === s.today ? 'Today' : fmtDay(d.day), barCell(d.calls, dmax), barCell(d.dms, dmax, true), d.groups, d.emails, d.texts, d.replies, d.booked]), { cards: true })),
-
-    foldSection('Last 8 weeks',
-      dataTable([['Week'], ['Calls', true], ['DMs', true], ['Group', true], ['Email', true], ['Text', true], ['Replies', true], ['Booked', true]],
-        [...s.weekly].reverse().map((d) => [wkLabel(d.week), barCell(d.calls, wmax), barCell(d.dms, wmax, true), d.groups, d.emails, d.texts, d.replies, d.booked]), { cards: true })),
-
-    h('section', { class: 'section' }, h('div', { class: 'sec-head' }, h('h2', null, 'By channel')),
-      dataTable([['Channel'], ['Attempts', true], ['Leads', true], ['Responded', true], ['Response rate', true], ['Booked', true], ['Booked rate', true]],
-        s.byChannel.map((c) => [c.label, c.attempts, c.leads, c.responded, pct(c.response_rate), c.booked, pct(c.booked_rate)]), { cards: true }),
-      h('p', { class: 'hint', style: 'margin-top:8px' }, 'Rates are out of the leads you tried on that channel. A small sample moves a lot, so wait for a few dozen attempts before you trust a gap.')),
-
-    foldSection('By source',
-      dataTable([['Source'], ['Leads', true], ['Contacted', true], ['Responded', true], ['Response rate', true], ['Booked', true], ['Booked rate', true], ['Closed', true]],
-        s.bySource.map((c) => [c.label, c.leads, c.contacted, c.replied, pct(c.response_rate), c.booked, pct(c.booked_rate), c.closed]), { cards: true })),
-
-    h('section', { class: 'section' }, h('div', { class: 'sec-head' }, h('h2', null, 'Pipeline right now')),
-      dataTable([['Status'], ['Leads', true]], s.funnel.map((f) => [statusChip(f.status), f.count]))));
-}
-
+/* The Pipeline board. (The old Stats page was taken off the app on 2026-12-03; its numbers still come from /api/stats.) */
 export async function renderPipeline(view) {
   let p;
   try { p = await api('GET', '/api/pipeline'); } catch (e) { view.append(h('div', { class: 'empty' }, e.message)); return; }

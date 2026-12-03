@@ -797,6 +797,155 @@ async function wholeDatabaseText() {
     r = await call('POST', '/api/import/commit', { rows: big, defaults: { source: 'google_maps' }, mode: 'skip' });
     check('importing the same file again adds nothing', r.json.added === 0 && r.json.skipped_duplicates === 2000, r.json);
 
+    /* ---------- booked calls and the texts on the Scripts page ---------- */
+    {
+      const fs = require('node:fs');
+      const NOW = '2026-12-03T15:00:00Z'; // a Thursday, 10 AM in Indianapolis
+      const b = (method, url, body) => call(method, url + (url.includes('?') ? '&' : '?') + 'now=' + NOW, body);
+      const mk = async (o) => (await call('POST', '/api/leads', { force: true, ...o })).json.lead;
+      const A = await mk({ business_name: 'Bk Plumbing', owner_name: 'Dana Cole', phone: '(317) 555-0141', state: 'IN', status: 'replied' });
+      const NZ = await mk({ business_name: 'Bk No Zone', phone: '555 0142' });
+      const NY = await mk({ business_name: 'Bk Heating', owner_name: 'Sam Ortiz', phone: '(212) 555-0143', state: 'NY' });
+      let r = await call('GET', '/api/settings');
+      const SET = r.json;
+      check('the nine situations and the call scripts ship with default wording in settings, plus my name (Jay) and an empty meeting link',
+        Lib.SITUATIONS.length === 10 && Lib.SITUATIONS.every((x) => typeof SET['msg_' + x.id] === 'string' && SET['msg_' + x.id].length > 20) && SET.my_name === 'Jay' && SET.meeting_link === '' && typeof SET.call_script === 'string', Object.keys(SET).filter((k) => k.startsWith('msg_')));
+      check('the situations are the ones he asked for (booking: 6 incl. the contract one, interested: 4)', Lib.SITUATIONS.filter((x) => x.group === 'booking').map((x) => x.id).join() === 'confirm,remind24,remind1,noconfirm,reschedule,thanks' && Lib.SITUATIONS.filter((x) => x.group === 'interested').map((x) => x.id).join() === 'maybe,callback,noreply,audit', 1);
+      const allText = Lib.SITUATIONS.map((x) => x.name + ' ' + x.when + ' ' + x.text).join('\n');
+      check('the default texts have no em or en dashes, never say cost, use no emoji, avoid "real" and ask at most one question', !/[–—]/.test(allText) && !/\bcost/i.test(allText) && !/[\u{1F300}-\u{1FAFF}☀-➿]/u.test(allText) && !/\breal\b/i.test(allText) && Lib.SITUATIONS.every((x) => (x.text.match(/\?/g) || []).length <= 1), allText.slice(0, 80));
+      /* the blanks */
+      check('blanks stay visible with nobody picked, and {link} drops its sentence when empty', Lib.fillText('Hi {name}, call {day} at {time}. Link to join: {link}', Lib.textCtx(null, null, {})) === 'Hi {name}, call {day} at {time}.' && Lib.fillText('Hi {name}. Link: {link}', { name: 'Al', link: 'https://x.test/a' }) === 'Hi Al. Link: https://x.test/a', Lib.fillText('Hi {name}, call {day} at {time}. Link to join: {link}', Lib.textCtx(null, null, {})));
+      check('{name} is the owner first name, or "there" when the owner is unknown', Lib.textCtx({ owner_name: 'Dana Cole', business_name: 'X' }, null, {}).name === 'Dana' && Lib.textCtx({ owner_name: '', business_name: 'X' }, null, {}).name === 'there', 1);
+      check('the sms: link works on iPhone and Android (?&body=) and the number is +1 and digits only', Lib.smsHref('(317) 555-0141', 'Hi Dana, 2 PM?') === 'sms:+13175550141?&body=Hi%20Dana%2C%202%20PM%3F' && Lib.smsHref('', 'a') === 'sms:?&body=a', Lib.smsHref('(317) 555-0141', 'x'));
+
+      /* booking */
+      r = await b('POST', '/api/booked/calls', { lead_id: A.id, call_local: '2026-12-05T14:00' });
+      const CA = r.json;
+      check('booking a call works and the call time is stored as UTC (2 PM Indianapolis on 5 Dec is 19:00Z)', r.status === 200 && CA.call_at === '2026-12-05T19:00:00.000Z' && CA.status === 'scheduled' && CA.tz === 'America/Indiana/Indianapolis' && CA.call_tz === 'America/Indiana/Indianapolis', r.json);
+      const stepsA = Object.fromEntries((CA.messages || []).map((m) => [m.situation, m]));
+      check('three texts start by themselves: confirmation due now, a reminder 24 hours before and one 1 hour before (absolute UTC)', CA.messages.length === 3 && stepsA.confirm.due_at === new Date(NOW).toISOString() && stepsA.confirm.state === 'due' && stepsA.remind24.due_at === '2026-12-04T19:00:00.000Z' && stepsA.remind1.due_at === '2026-12-05T18:00:00.000Z' && stepsA.remind24.state === 'scheduled' && stepsA.remind1.state === 'scheduled' && CA.messages.every((m) => m.channel === 'sms'), CA.messages);
+      check('the texts are filled in for this person: first name, business, day and their time with the zone, no blanks left, link sentence gone', stepsA.confirm.body.includes('Hi Dana') && stepsA.confirm.body.includes('Saturday at 2:00 PM ET') && stepsA.confirm.body.includes('Bk Plumbing') && stepsA.remind24.body.includes('tomorrow at 2:00 PM ET') && stepsA.remind1.body.includes('at 2:00 PM ET') && CA.messages.every((m) => !/[{}]/.test(m.body) && !/Link to join/.test(m.body)), CA.messages.map((m) => m.body));
+      check('booking sets the lead to Call booked and mirrors the call on the older deal record (Today and the Deal section see it)', (await call('GET', '/api/leads/' + A.id)).json.lead.status === 'call_booked' && (await call('GET', '/api/leads/' + A.id)).json.deal.call_at === CA.call_at, 1);
+      r = await b('POST', '/api/booked/calls', { lead_id: A.id, call_local: '2026-12-06T10:00' });
+      check('a lead can have only one scheduled call (409, with the id of the existing one)', r.status === 409 && r.json.call_id === CA.id, r.json);
+      r = await b('POST', '/api/booked/calls', { lead_id: NZ.id, call_local: '2026-12-04T10:00' });
+      check('a lead with no time zone is never guessed: the call is refused with a plain message', r.status === 400 && /time zone/i.test(r.json.error), r.json);
+      r = await b('POST', '/api/booked/calls', { lead_id: NZ.id, call_local: '2026-12-04T10:00', call_tz: 'Mars/Base' });
+      check('an unknown time zone is refused', r.status === 400, r.json);
+      r = await b('POST', '/api/booked/calls', { lead_id: NY.id, call_local: '2026-12-01T10:00' });
+      check('a time in the past is refused', r.status === 400 && /future/.test(r.json.error), r.json);
+      r = await b('POST', '/api/booked/calls', { lead_id: NY.id, call_local: 'tomorrow' });
+      check('a date that is not a date is refused', r.status === 400, r.json);
+      r = await b('POST', '/api/booked/calls', { lead_id: 999999, call_local: '2026-12-08T10:00' });
+      check('an unknown lead is a 404', r.status === 404, r.status);
+      r = await b('POST', '/api/booked/calls', { call_local: '2026-12-08T10:00' });
+      check('no lead is a 400', r.status === 400, r.status);
+
+      /* too late, and the explicit zone for a lead without one */
+      r = await b('POST', '/api/booked/calls', { lead_id: NZ.id, call_local: '2026-12-03T20:00', call_tz: 'America/Chicago' });
+      const CZ = r.json;
+      const sz = Object.fromEntries((CZ.messages || []).map((m) => [m.situation, m]));
+      check('a call 11 hours away: the 24 hour reminder is "too late" (not due), the 1 hour reminder is still planned, the confirmation is due now', r.status === 200 && CZ.call_at === '2026-12-04T02:00:00.000Z' && sz.remind24.status === 'too_late' && sz.remind24.state === 'too_late' && sz.remind1.state === 'scheduled' && sz.remind1.due_at === '2026-12-04T01:00:00.000Z' && sz.confirm.state === 'due', CZ.messages);
+      check('the zone he picked is kept on a lead that has none, and the lead itself is not changed', CZ.call_tz === 'America/Chicago' && (await call('GET', '/api/leads/' + NZ.id)).json.lead.timezone == null, CZ.call_tz);
+      check('a text for a lead without a name says "there", and Chicago shows as CT', sz.confirm.body.startsWith('Hi there') && sz.confirm.body.includes('8:00 PM CT'), sz.confirm.body);
+      r = await b('POST', '/api/booked/calls', { lead_id: (await mk({ business_name: 'Bk Soon', state: 'IN', phone: '555 0150' })).id, call_local: '2026-12-03T11:00' });
+      check('a call under an hour away: both reminders are too late, only the confirmation is left', r.status === 200 && r.json.messages.filter((m) => m.state === 'too_late').length === 2 && r.json.messages.filter((m) => m.state === 'due').length === 1, r.json.messages && r.json.messages.map((m) => m.situation + ':' + m.state));
+
+      /* daylight saving: the hours are counted on the clock, not the wall */
+      r = await b('POST', '/api/booked/calls', { lead_id: NY.id, call_local: '2027-03-14T10:00' });
+      const CN = r.json;
+      const sn = Object.fromEntries((CN.messages || []).map((m) => [m.situation, m]));
+      check('daylight saving: a call on the day the clocks change (10 AM EDT on 14 Mar 2027) is 14:00Z, the 24 hour reminder is exactly 24 hours earlier in UTC, the 1 hour reminder exactly 1 hour',
+        r.status === 200 && CN.call_at === '2027-03-14T14:00:00.000Z' && sn.remind24.due_at === '2027-03-13T14:00:00.000Z' && Date.parse(CN.call_at) - Date.parse(sn.remind24.due_at) === 86400000 && Date.parse(CN.call_at) - Date.parse(sn.remind1.due_at) === 3600000 && sn.confirm.body.includes('10:00 AM ET'), r.json);
+      r = await b('POST', '/api/booked/calls', { lead_id: (await mk({ business_name: 'Bk Fall', state: 'NY', phone: '555 0151' })).id, call_local: '2026-11-01T09:00' });
+      check('a call in the past in autumn is still refused (no accidental booking on a changeover)', r.status === 400, r.status);
+
+      /* the due-now count and the lists */
+      const dc = async (at) => (await call('GET', '/api/booked/due-count?now=' + at)).json.due;
+      const counts = [await dc('2026-12-03T15:00:00Z'), await dc('2026-12-04T19:00:00Z'), await dc('2026-12-05T18:00:00Z'), await dc('2026-12-05T19:00:00Z')];
+      check('the number of texts due right now (the nav badge): a confirmation per new call at first, each reminder when its time comes, and nothing for a call that has already started', counts[0] === 4 && counts[1] === 3 && counts[2] === 4 && counts[3] === 1, counts);
+      r = await b('GET', '/api/booked');
+      check('one call returns the page: due texts oldest first, the booked calls by time, past calls', r.status === 200 && r.json.due_count === 4 && r.json.due.length === 4 && r.json.due.every((m) => m.state === 'due' && m.lead.business_name) && r.json.due.every((m, i, a) => !i || a[i - 1].due_at <= m.due_at) && r.json.calls.length === 4 && r.json.calls.every((c, i, a) => !i || a[i - 1].call_at <= c.call_at) && Array.isArray(r.json.past), r.json.calls && r.json.calls.length);
+      r = await b('GET', '/api/booked/lead/' + A.id);
+      check('a lead page can ask for just its own calls', r.status === 200 && r.json.calls.length === 1 && r.json.calls[0].id === CA.id, r.json);
+
+      /* working the texts */
+      r = await b('PATCH', '/api/booked/messages/' + stepsA.confirm.id, { body: '   ' });
+      check('an empty text is refused', r.status === 400, r.json);
+      r = await b('PATCH', '/api/booked/messages/' + stepsA.confirm.id, { body: stepsA.confirm.body + ' See you then.', status: 'sent' });
+      check('marking sent saves the edited text, stamps the time and brings the due count down', r.status === 200 && r.json.message.status === 'sent' && r.json.message.sent_at === new Date(NOW).toISOString() && r.json.message.body.endsWith('See you then.') && r.json.due_count === 3, r.json);
+      const ct = (await call('GET', '/api/leads/' + A.id)).json.contacts.find((x) => x.channel === 'text');
+      check('and writes a Text entry on the lead (channel text, outcome sent, the text itself) without changing the lead status or follow-up', ct && ct.outcome === 'sent' && ct.direction === 'out' && ct.content.endsWith('See you then.') && (await call('GET', '/api/leads/' + A.id)).json.lead.status === 'call_booked', ct);
+      r = await b('PATCH', '/api/booked/messages/' + stepsA.confirm.id, { status: 'skipped' });
+      check('a text that was sent cannot be changed again (and no second contact is logged)', r.status === 409 && (await call('GET', '/api/leads/' + A.id)).json.contacts.filter((x) => x.channel === 'text').length === 1, r.status);
+      r = await b('PATCH', '/api/booked/messages/' + stepsA.remind24.id, { status: 'skipped' });
+      check('a reminder can be skipped and put back', r.json.message.status === 'skipped' && (await b('PATCH', '/api/booked/messages/' + stepsA.remind24.id, { status: 'pending' })).json.message.status === 'pending', r.json);
+      r = await b('PATCH', '/api/booked/messages/' + stepsA.remind24.id, { status: 'pending' });
+      check('only a skipped text can be put back', r.status === 400, r.status);
+      r = await b('PATCH', '/api/booked/messages/' + stepsA.remind24.id, { status: 'maybe' });
+      check('an unknown status is refused', r.status === 400, r.status);
+      r = await b('PATCH', '/api/booked/messages/999999', { status: 'sent' });
+      check('an unknown text is a 404', r.status === 404, r.status);
+
+      /* situation texts that are not tied to a call */
+      r = await b('POST', '/api/booked/messages', { lead_id: A.id, situation: 'audit', body: 'Hi Dana, it is Jay. Want the audit?', sent: true });
+      check('a situation text can be marked sent on a person (no call needed) and is logged as a Text entry', r.status === 200 && r.json.message.status === 'sent' && r.json.message.booked_call_id === null && r.json.message.situation === 'audit' && (await call('GET', '/api/leads/' + A.id)).json.contacts.filter((x) => x.channel === 'text').length === 2, r.json);
+      r = await b('POST', '/api/booked/messages', { lead_id: A.id, situation: 'nope', body: 'x' });
+      check('an unknown situation is refused', r.status === 400, r.status);
+      r = await b('POST', '/api/booked/messages', { lead_id: A.id, situation: 'maybe', body: '' });
+      check('an empty situation text is refused', r.status === 400, r.status);
+      r = await b('GET', '/api/booked/messages?lead_id=' + A.id);
+      check('the texts of one lead can be listed', r.status === 200 && r.json.messages.length === 4 && r.json.messages.some((m) => m.situation === 'audit'), r.json.messages && r.json.messages.length);
+
+      /* moving the call */
+      r = await b('PATCH', '/api/booked/calls/' + CA.id, { call_local: '2026-12-07T09:30' });
+      const MV = r.json;
+      check('moving a call keeps the text that was already sent and plans fresh ones for the new time (24 h and 1 h before, confirmation due now)', r.status === 200 && MV.call_at === '2026-12-07T14:30:00.000Z' && MV.messages.filter((m) => m.state === 'sent').length === 1 && MV.messages.length === 4
+        && MV.messages.find((m) => m.situation === 'remind24' && m.status !== 'sent').due_at === '2026-12-06T14:30:00.000Z' && MV.messages.find((m) => m.situation === 'remind1').due_at === '2026-12-07T13:30:00.000Z' && MV.messages.find((m) => m.situation === 'remind1').body.includes('9:30 AM ET'), MV.messages);
+      check('the older deal record follows the new time', (await call('GET', '/api/leads/' + A.id)).json.deal.call_at === MV.call_at, 1);
+
+      /* done, no show, cancelled */
+      r = await b('PATCH', '/api/booked/calls/' + CA.id, { status: 'no_show' });
+      check('marking a call no show skips the texts that were waiting and records the result on the deal', r.status === 200 && r.json.status === 'no_show' && r.json.messages.filter((m) => m.status === 'pending').length === 0 && r.json.messages.filter((m) => m.status === 'skipped').length === 3 && (await call('GET', '/api/leads/' + A.id)).json.deal.call_result === 'no_show', r.json);
+      r = await b('PATCH', '/api/booked/calls/' + CA.id, { status: 'done' });
+      check('a closed call cannot be closed again, moved or opened again (409)', r.status === 409 && (await b('PATCH', '/api/booked/calls/' + CA.id, { call_local: '2026-12-09T10:00' })).status === 409 && (await b('PATCH', '/api/booked/calls/' + CA.id, { status: 'scheduled' })).status === 409, r.status);
+      r = await b('PATCH', '/api/booked/calls/' + CZ.id, { status: 'cancelled' });
+      check('cancelling a call skips its texts, clears the deal call and moves the lead back from Call booked to Replied', r.status === 200 && r.json.status === 'cancelled' && (await call('GET', '/api/leads/' + NZ.id)).json.lead.status === 'replied' && (await call('GET', '/api/leads/' + NZ.id)).json.deal.call_at === null, r.json);
+      r = await b('PATCH', '/api/booked/calls/' + CN.id, { status: 'done' });
+      check('a done call records "showed up" on the deal', r.status === 200 && (await call('GET', '/api/leads/' + NY.id)).json.deal.call_result === 'show', r.json);
+      r = await b('GET', '/api/booked');
+      check('past calls are listed with their result, and a closed call no longer counts texts as due', r.json.past.length === 3 && r.json.past.map((c) => c.status).sort().join() === 'cancelled,done,no_show' && r.json.due_count === 1, r.json.past.map((c) => c.status));
+      r = await b('PATCH', '/api/booked/calls/999999', { status: 'done' });
+      check('an unknown call is a 404', r.status === 404, r.status);
+
+      /* opt-out: nothing is ever due or sendable for a lead who opted out */
+      const OO = await mk({ business_name: 'Bk Optout', state: 'TX', phone: '555 0160', owner_name: 'Lee Ray' });
+      const CO = (await b('POST', '/api/booked/calls', { lead_id: OO.id, call_local: '2026-12-10T10:00' })).json;
+      await call('POST', '/api/leads/' + OO.id + '/optout', { channel: 'all' });
+      r = await b('GET', '/api/booked');
+      check('after an opt-out its texts are not due and cannot be marked sent', !r.json.due.some((m) => m.lead_id === OO.id) && (await b('PATCH', '/api/booked/messages/' + CO.messages[0].id, { status: 'sent' })).status === 409 && (await b('POST', '/api/booked/calls', { lead_id: OO.id, call_local: '2026-12-11T10:00' })).status === 409 && (await b('POST', '/api/booked/messages', { lead_id: OO.id, situation: 'maybe', body: 'x', sent: true })).status === 409, 1);
+
+      /* settings: the wording is his to edit */
+      r = await call('PUT', '/api/settings', { msg_confirm: '' });
+      check('a message cannot be saved empty', r.status === 400, r.json);
+      r = await call('PUT', '/api/settings', { meeting_link: 'ftp://nope' });
+      check('the meeting link must be an https link (or empty)', r.status === 400, r.json);
+      r = await call('PUT', '/api/settings', { msg_remind1: 'Hi {name}, call at {time}. Link: {link}', my_name: 'Njabulo', meeting_link: 'https://meet.example.com/njabulo' });
+      check('a message, the name and the meeting link can be edited and are kept in settings', r.status === 200 && r.json.msg_remind1.includes('Link:') && r.json.my_name === 'Njabulo' && r.json.meeting_link === 'https://meet.example.com/njabulo' && (await call('GET', '/api/settings')).json.msg_remind1 === 'Hi {name}, call at {time}. Link: {link}', r.json.msg_remind1);
+      const L2 = await mk({ business_name: 'Bk Link', state: 'CA', phone: '555 0161', owner_name: 'Kim Wu' });
+      const C2 = (await b('POST', '/api/booked/calls', { lead_id: L2.id, call_local: '2026-12-12T16:00' })).json;
+      check('new bookings use the edited wording, his name and the link, with the lead\'s own time (Pacific)', C2.messages.find((m) => m.situation === 'remind1').body === 'Hi Kim, call at 4:00 PM PT. Link: https://meet.example.com/njabulo' && C2.messages.find((m) => m.situation === 'confirm').body.includes("it's Njabulo") && C2.messages.find((m) => m.situation === 'confirm').body.includes('Link to join: https://meet.example.com/njabulo'), C2.messages.map((m) => m.body));
+
+      /* the tables */
+      const rls = await db.all("SELECT relname FROM pg_class WHERE relkind = 'r' AND relname IN ('booked_calls', 'booked_messages') AND relrowsecurity");
+      check('Row Level Security is on for both new tables, with no policies', rls.length === 2 && (await db.get("SELECT COUNT(*) AS n FROM pg_policies WHERE tablename IN ('booked_calls', 'booked_messages')")).n === 0, rls);
+      check('every message row carries a channel column that defaults to sms, ready for a sender later', (await db.get("SELECT COUNT(*) AS n FROM booked_messages WHERE channel <> 'sms'")).n === 0 && (await db.get("SELECT column_default FROM information_schema.columns WHERE table_name = 'booked_messages' AND column_name = 'channel'")).column_default.includes('sms'), 1);
+      await db.run('DELETE FROM leads WHERE id = ?', L2.id);
+      check('deleting a lead deletes its booked calls and texts', (await db.get('SELECT COUNT(*) AS n FROM booked_calls WHERE lead_id = ?', L2.id)).n === 0 && (await db.get('SELECT COUNT(*) AS n FROM booked_messages WHERE lead_id = ?', L2.id)).n === 0, 1);
+      const appSrc = fs.readFileSync(require('node:path').join(__dirname, '..', 'public', 'app.js'), 'utf8');
+      check('Stats is gone from the navigation and the routes, Scripts is in its place, and the Stats API is untouched', !/\['stats', 'Stats'/.test(appSrc) && !/\n\s*stats: \(\) =>/.test(appSrc) && /\['scripts', 'Scripts', 'text'\]/.test(appSrc) && /scripts: \(\) => import\('\.\/scripts\.js'\)/.test(appSrc) && (await call('GET', '/api/stats')).status === 200, 1);
+    }
+
     /* ---------- clients, the client portal and the onboarding form ---------- */
     {
       const Form = require('../public/onboarding-form.js');
@@ -869,7 +1018,7 @@ async function wholeDatabaseText() {
       check('/api/me tells the owner they are the owner', r.json.role === 'owner', r.json);
 
       // ---- separation: a client session on owner routes ----
-      const ownerGets = ['/api/leads', '/api/leads/1', '/api/today', '/api/calls', '/api/followups', '/api/pipeline', '/api/stats', '/api/email', '/api/settings', '/api/facets', '/api/export/leads.csv', '/api/export/all.zip', '/api/zapmail/status', '/api/clients', '/api/clients/' + A.client.id, '/api/clients/' + B.client.id, '/api/calls/history', '/api/outreach/day', '/api/calls/day'];
+      const ownerGets = ['/api/leads', '/api/leads/1', '/api/today', '/api/calls', '/api/followups', '/api/pipeline', '/api/stats', '/api/email', '/api/settings', '/api/facets', '/api/export/leads.csv', '/api/export/all.zip', '/api/zapmail/status', '/api/clients', '/api/clients/' + A.client.id, '/api/clients/' + B.client.id, '/api/calls/history', '/api/outreach/day', '/api/calls/day', '/api/booked', '/api/booked/due-count', '/api/booked/lead/1', '/api/booked/messages?lead_id=1'];
       let leaked = [];
       for (const u of ownerGets) { const x = await ca('GET', u); if (x.status !== 403) leaked.push([u, x.status]); }
       check('a client session gets 403 on every owner GET route', leaked.length === 0, leaked);
@@ -877,7 +1026,8 @@ async function wholeDatabaseText() {
       const ownerWrites = [['POST', '/api/leads', { business_name: 'X' }], ['PATCH', '/api/leads/1', { notes: 'x' }], ['DELETE', '/api/leads/1'], ['PUT', '/api/settings', { daily_call_target: 1 }], ['POST', '/api/password', { old: PWA, new: 'brand-new-pass-1' }],
         ['POST', '/api/import/commit', { rows: [] }], ['POST', '/api/demo/clear', { confirm: 'DELETE DEMO' }], ['POST', '/api/clients', { name: 'a', business_name: 'b', email: 'c@d.ef' }], ['PATCH', '/api/clients/' + A.client.id, { notes: 'hi' }],
         ['DELETE', '/api/clients/' + B.client.id], ['POST', '/api/clients/' + B.client.id + '/invite'], ['POST', '/api/clients/' + A.client.id + '/disable'], ['POST', '/api/clients/' + A.client.id + '/messages', { body: 'x' }],
-        ['POST', '/api/clients/' + A.client.id + '/tasks', { title: 'x' }], ['PATCH', '/api/client-tasks/' + det.tasks[0].id, { done: true }], ['PATCH', '/api/client-stages/' + det.stages[2].id, { status: 'current' }], ['POST', '/api/clients/' + A.client.id + '/form/reopen'], ['PUT', '/api/zapmail/key', { key: 'x' }]];
+        ['POST', '/api/clients/' + A.client.id + '/tasks', { title: 'x' }], ['PATCH', '/api/client-tasks/' + det.tasks[0].id, { done: true }], ['PATCH', '/api/client-stages/' + det.stages[2].id, { status: 'current' }], ['POST', '/api/clients/' + A.client.id + '/form/reopen'], ['PUT', '/api/zapmail/key', { key: 'x' }],
+        ['POST', '/api/booked/calls', { lead_id: 1, call_local: '2027-01-05T10:00' }], ['PATCH', '/api/booked/calls/1', { status: 'done' }], ['POST', '/api/booked/messages', { lead_id: 1, situation: 'maybe', body: 'x' }], ['PATCH', '/api/booked/messages/1', { status: 'sent' }]];
       for (const [m, u, b] of ownerWrites) { const x = await ca(m, u, b); if (x.status !== 403) leaked.push([m, u, x.status]); }
       check('a client session gets 403 on every owner write route', leaked.length === 0, leaked);
       check('the owner data was not changed by those attempts', (await own('GET', '/api/clients/' + A.client.id)).json.client.notes == null && (await own('GET', '/api/leads?limit=1')).json.total >= 10, 1);

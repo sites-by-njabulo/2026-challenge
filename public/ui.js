@@ -123,7 +123,7 @@ let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 export async function api(method, path, body) {
   // reads that depend on "now" use this browser's clock, so what you see always matches your own screen
-  if ((/^\/api\/(today|calls|followups|pipeline|stats|outreach|email)(\/|\?|$)/.test(path) || /^\/api\/leads\/\d+\/contacts/.test(path)) && !/[?&]now=/.test(path)) path += (path.includes('?') ? '&' : '?') + 'now=' + encodeURIComponent(new Date().toISOString());
+  if ((/^\/api\/(today|calls|followups|pipeline|stats|outreach|email|booked)(\/|\?|$)/.test(path) || /^\/api\/leads\/\d+\/contacts/.test(path)) && !/[?&]now=/.test(path)) path += (path.includes('?') ? '&' : '?') + 'now=' + encodeURIComponent(new Date().toISOString());
   let res;
   try { res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' }); } catch (e) {
     const err = new Error('No connection. Check your signal and try again.'); err.offline = true; throw err;

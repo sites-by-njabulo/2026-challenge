@@ -1,5 +1,6 @@
 /* Contact logging: channel + outcome buttons. Used on the Today rows and on the lead page. */
 import { h, Lib, icon, api, toast, fmtDay, CHANNEL_ICON, myTz, myDay, getMailboxes } from './ui.js';
+import { openBookDialog } from './bookcall.js';
 
 const POSITIVE = ['booked', 'spoke_to_owner', 'replied', 'send_info'];
 const LS_CHANNEL = 'lt.channel';
@@ -76,6 +77,8 @@ export function logPanel(lead, opts) {
       });
       content.value = ''; note.value = ''; when.value = '';
       if (opts.onLogged) opts.onLogged(res, { outcome });
+      /* "Booked" means a call at a date and time: ask for it now, which also starts the reminder texts (Scripts page) */
+      if (outcome === 'booked') openBookDialog({ leadId: lead.id, onSaved: () => { if (opts.onBooked) opts.onBooked(); } });
     } catch (e) {
       toast(e.message, { error: true });
     } finally {

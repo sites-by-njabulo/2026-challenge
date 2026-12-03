@@ -1,6 +1,7 @@
 import { h, Lib, icon, api, toast, dialog, head, confirmDialog, loc, statusChip, oddsChip, ODDS_CHOICES, relDay, fmtDateTime, fmtDay, money, myTz, myDay, telLink, windowMarker, timesLine, tzLabel, state, CHANNEL_ICON, channelChips } from './ui.js';
 import { logPanel } from './log.js';
 import { openLeadForm } from './leads.js';
+import { openBookDialog, bothZones, until } from './bookcall.js';
 
 const PREP = ['Their Google Business Profile is open', 'Their Maps ranking for the main service is checked', 'Website skimmed', 'Competitor above them noted below', 'One specific thing to mention is written down'];
 
@@ -11,11 +12,14 @@ export async function renderLead(view, id) {
   view.append(root);
   let focusDeal = false;
   let showAll = false;
+  let booked = null; // the scheduled booked call for this lead, if any
+  const loadBooked = async () => { try { booked = ((await api('GET', '/api/booked/lead/' + id)).calls || []).find((c) => c.status === 'scheduled') || null; } catch (e) { booked = null; } };
   const TL_SHOW = 8;
   const timers = [];
 
   async function reload(opts) {
     try { data = await api('GET', '/api/leads/' + id); } catch (e) { toast(e.message, { error: true }); return; }
+    await loadBooked();
     focusDeal = !!(opts && opts.focusDeal);
     draw();
   }
@@ -37,11 +41,12 @@ export async function renderLead(view, id) {
     const header = h('div', { class: 'page-head' },
       h('div', null, h('a', { href: '#/leads', class: 'small muted linkbtn' }, 'All leads'), h('h1', { style: 'margin-top:6px' }, l.business_name),
         h('p', { class: 'sub' }, [l.owner_name, l.trade, loc(l)].filter(Boolean).join(' · ') || 'No details yet'),
-        h('div', { class: 'actions', style: 'margin-top:10px' }, statusChip(l.status), oddsChip(l), l.opted_out ? h('span', { class: 'chip optout flat' }, 'Opted out') : null, l.is_demo ? h('span', { class: 'chip demo' }, 'Demo lead') : null),
+        h('div', { class: 'actions', style: 'margin-top:10px' }, statusChip(l.status), oddsChip(l), l.opted_out ? h('span', { class: 'chip optout flat' }, 'Opted out') : null, booked ? h('a', { class: 'chip flat ok', href: '#/scripts', title: 'Open the texts for this call' }, 'Call ' + (bothZones(booked.call_at, booked.tz).theirs || bothZones(booked.call_at, booked.tz).mine) + ', ' + until(booked.call_at)) : null, l.is_demo ? h('span', { class: 'chip demo' }, 'Demo lead') : null),
         h('div', { class: 'actions', style: 'margin-top:10px' }, h('span', { class: 'muted small' }, 'Contacted via'), channelChips(viaList())),
         w && !l.opted_out ? h('div', { style: 'margin-top:10px' }, windowMarker(w)) : null),
       h('div', { class: 'actions' },
         l.phone && !l.opted_out ? h('a', { class: 'btn ' + (w && !w.ok ? 'ghost' : 'lampbtn'), href: 'tel:+1' + Lib.normPhone(l.phone), 'aria-label': 'Call ' + l.business_name }, icon('phone', 18), 'Call') : null,
+        !l.opted_out ? h('button', { class: 'btn' + (booked ? ' ghost' : ''), type: 'button', dataset: { act: 'booked-call' }, onclick: () => openBookDialog(booked ? { call: booked, onSaved: () => reload() } : { leadId: l.id, onSaved: () => reload() }) }, icon('phone', 18), booked ? 'Change call time' : 'Booked a call') : null,
         h('button', { class: 'btn ghost', type: 'button', onclick: () => openLeadForm({ lead: l, onSaved: () => reload() }) }, icon('edit', 18), 'Edit'),
         h('button', { class: 'btn danger', type: 'button', onclick: () => deleteLead() }, icon('trash', 18), 'Delete')));
 
@@ -65,7 +70,7 @@ export async function renderLead(view, id) {
 
     /* log + timeline */
     const logSec = h('section', { class: 'section s-log' }, h('div', { class: 'sec-head' }, h('h2', null, 'Log a contact')),
-      h('div', { style: 'padding-top:14px' }, logPanel(l, { onLogged: (res, info) => reload({ focusDeal: info && info.outcome === 'booked' }) })));
+      h('div', { style: 'padding-top:14px' }, logPanel(l, { onBooked: () => reload(), onLogged: () => reload() })));
 
     const events = [
       ...data.contacts.map((c) => ({ kind: 'c', at: c.at, c })),
@@ -229,6 +234,7 @@ export async function renderLead(view, id) {
     try { data = await api('POST', '/api/leads/' + id + '/optout/remove', { confirm: 'REMOVE' }); draw(); toast('Opt-out removed'); } catch (e) { toast(e.message, { error: true }); }
   }
 
+  await loadBooked();
   draw();
   return () => timers.forEach(clearInterval);
 }

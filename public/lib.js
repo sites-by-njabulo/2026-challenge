@@ -293,7 +293,70 @@
     return rows.map((r) => r.map(esc).join(',')).join('\r\n') + '\r\n';
   }
 
+  /* ---------- texts for the Scripts page ----------
+     One entry per situation. "text" is the starting wording (he edits it on the page, the edit is kept in settings as msg_<id>).
+     Blanks: {name} (owner first name, or "there"), {business}, {day}, {time} (their local time with zone, like 2:00 PM ET), {my_name}, {link}.
+     confirm, remind24 and remind1 are the three that start by themselves when a call is booked; the rest are picked by hand. */
+  const SITUATIONS = [
+    { id: 'confirm', group: 'booking', name: 'Confirmation right after booking', when: 'Send it the moment they book. It starts by itself when you book the call.',
+      text: "Hi {name}, it's {my_name}. Thanks for booking a call with me. We are set for {day} at {time}. I will show you where {business} shows up on Google Maps and what we can fix. Link to join: {link}" },
+    { id: 'remind24', group: 'booking', name: 'Reminder 24 hours before', when: 'Sent the day before the call. Due exactly 24 hours before it.',
+      text: "Hi {name}, it's {my_name}. Quick reminder that our call is tomorrow at {time}. Does that still work for you? Link to join: {link}" },
+    { id: 'remind1', group: 'booking', name: 'Reminder 1 hour before', when: 'Sent right before the call. Due exactly 1 hour before it.',
+      text: "Hi {name}, it's {my_name}. Our call is in about an hour, at {time}. Talk soon. Link to join: {link}" },
+    { id: 'noconfirm', group: 'booking', name: 'They have not confirmed the agreement or contract', when: 'They said yes, but the agreement is still not confirmed or signed.',
+      text: "Hi {name}, it's {my_name}. I sent over the agreement for {business}. Did you get a chance to look at it? Once it is confirmed I can start right away. If anything is unclear, text me and I will walk you through it." },
+    { id: 'reschedule', group: 'booking', name: 'Reschedule or no show', when: 'They missed the call, or asked to move it.',
+      text: "Hi {name}, it's {my_name}. Looks like we missed each other for our call. No stress at all. What day and time works better for you this week?" },
+    { id: 'thanks', group: 'booking', name: 'Thank you after the call', when: 'Right after the call is over.',
+      text: "Hi {name}, it's {my_name}. Thanks for your time today. I will send over what we talked about shortly. If you think of any questions before then, just text me here." },
+    { id: 'maybe', group: 'interested', name: 'Said maybe, or send me info', when: 'They were open to it but did not book.',
+      text: "Hi {name}, it's {my_name}. Good talking to you. No pressure at all. I can send a short summary of where {business} shows up on Google so you can look at it when you have a minute. Want me to send it?" },
+    { id: 'callback', group: 'interested', name: 'Asked me to call back later', when: 'They picked up but asked for another time.',
+      text: "Hi {name}, it's {my_name}. Thanks for picking up earlier. You asked me to call back later, so I will try you again then. If a certain day or time works better, just reply here and I will call you then." },
+    { id: 'noreply', group: 'interested', name: 'Gentle follow up after no reply', when: 'You sent something and they went quiet.',
+      text: "Hi {name}, it's {my_name}. Just following up on my last message about how {business} shows up on Google. Is it worth a quick look this week? If not, no worries at all." },
+    { id: 'audit', group: 'interested', name: 'Sent the free audit', when: 'Offer or send the free Google Business audit.',
+      text: "Hi {name}, it's {my_name}. I put together a free Google Business audit for {business}. It shows where you rank on Google Maps and who is ahead of you. Want me to send it over?" },
+  ];
+  /* Zones as an American says them. Everything else falls back to the browser's own short name. */
+  const TZ_SHORT = { 'America/New_York': 'ET', 'America/Detroit': 'ET', 'America/Indiana/Indianapolis': 'ET', 'America/Chicago': 'CT', 'America/Denver': 'MT', 'America/Boise': 'MT',
+    'America/Phoenix': 'MST', 'America/Los_Angeles': 'PT', 'America/Anchorage': 'AKT', 'Pacific/Honolulu': 'HST' };
+  const tzShort = (date, tz) => TZ_SHORT[tz] || tzAbbr(date, tz);
+  function weekdayName(date, tz) { return new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long' }).format(date); }
+  /* The values for the blanks. lead can be missing (then {name} {business} stay as blanks), call is { call_at, call_tz } (then {day} {time} are filled). */
+  function textCtx(lead, call, s) {
+    s = s || {};
+    const c = { my_name: String(s.my_name || '').trim() || 'Jay', link: String(s.meeting_link || '').trim() };
+    if (lead) {
+      const first = String(lead.owner_name || '').trim().split(/\s+/)[0];
+      c.name = first || 'there';
+      c.business = lead.business_name || '';
+    }
+    if (call && call.call_at) {
+      const d = new Date(call.call_at), tz = tzForLead(lead || {}) || call.call_tz;
+      c.day = weekdayName(d, tz);
+      c.time = fmtClock(d, tz) + ' ' + tzShort(d, tz);
+    }
+    return c;
+  }
+  /* Fills the blanks. A blank with no value stays as {blank}, so a hole is visible. An empty {link} takes its whole sentence out with it. */
+  function fillText(text, c) {
+    c = c || {};
+    let t = String(text == null ? '' : text);
+    if (!String(c.link == null ? 'x' : c.link).trim()) {
+      t = t.split('\n').map((line) => line.split(/(?<=[.!?])\s+/).filter((sent) => !sent.includes('{link}')).join(' ')).filter((line, i, all) => line !== '' || all.length === 1).join('\n');
+    }
+    return t.replace(/\{(\w+)\}/g, (m, k) => (c[k] != null && String(c[k]) !== '' ? String(c[k]) : m)).trim();
+  }
+  /* sms: link that opens the Messages app with the text in the box. ?&body= is the form that works on both iPhone and Android. */
+  function smsHref(phone, body) {
+    const d = normPhone(phone);
+    return 'sms:' + (d ? '+1' + d : '') + '?&body=' + encodeURIComponent(String(body || ''));
+  }
+
   return {
+    SITUATIONS, tzShort, textCtx, fillText, smsHref,
     CHANNELS, CHANNEL_LABEL, OUTCOMES, OUTCOME_LABEL, RESPONSE_OUTCOMES, CONVERSATION_OUTCOMES, REACHED_OUTCOMES, GOOD_OUTCOMES, STATUSES, BOARD, STATUS_LABEL, STATUS_RANK, CHANNEL_GROUPS,
     SOURCES, SOURCE_LABEL, FOLLOWUP_DAYS, STATE_TZ, TZ_CHOICES,
     normPhone, formatPhone, normWebsite, normEmail, normName, nameCityKey, alnum, normState, tzForLead,

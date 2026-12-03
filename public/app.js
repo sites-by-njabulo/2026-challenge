@@ -14,7 +14,7 @@ const PAGES = {
   leads: () => import('./leads.js').then((m) => m.renderLeads),
   lead: () => import('./lead.js').then((m) => m.renderLead),
   pipeline: () => import('./stats.js').then((m) => m.renderPipeline),
-  stats: () => import('./stats.js').then((m) => m.renderStats),
+  scripts: () => import('./scripts.js').then((m) => m.renderScripts),
   settings: () => import('./settings.js').then((m) => m.renderSettings),
   import: () => import('./import.js').then((m) => m.renderImport),
   clients: () => import('./clients.js').then((m) => m.renderClients),
@@ -24,7 +24,7 @@ const PAGES = {
 /* a deep link or a pinned screen starts fetching its code right away, in parallel with the login check */
 { const first = location.hash.split('?')[0].split('/')[1]; if (PAGES[first]) PAGES[first]().catch(() => {}); }
 
-const NAV = [['today', 'Today', 'today'], ['calls', 'Calls', 'phone'], ['leads', 'Leads', 'leads'], ['pipeline', 'Pipeline', 'pipeline'], ['email', 'Email', 'mail'], ['stats', 'Stats', 'stats'], ['clients', 'Clients', 'group']];
+const NAV = [['today', 'Today', 'today'], ['calls', 'Calls', 'phone'], ['leads', 'Leads', 'leads'], ['pipeline', 'Pipeline', 'pipeline'], ['email', 'Email', 'mail'], ['scripts', 'Scripts', 'text'], ['clients', 'Clients', 'group']];
 
 function brand() { return h('div', { class: 'brand' }, h('span', { class: 'lamp on' }), 'Lead Tracker'); }
 
@@ -100,7 +100,7 @@ async function route() {
   page.classList.add('loading');
   const current = name === 'lead' || name === 'import' ? 'leads' : name === 'client' ? 'clients' : name === 'followups' ? 'today' : name;
   document.querySelectorAll('.nav a').forEach((a) => { if (a.dataset.nav === current) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  document.title = ({ today: 'Today', calls: 'Calls', email: 'Email', followups: 'Follow-ups', leads: 'Leads', lead: 'Lead', pipeline: 'Pipeline', stats: 'Stats', settings: 'Settings', import: 'Import', clients: 'Clients', client: 'Client' }[name] || 'Lead Tracker') + ' · Lead Tracker';
+  document.title = ({ today: 'Today', calls: 'Calls', email: 'Email', followups: 'Follow-ups', leads: 'Leads', lead: 'Lead', pipeline: 'Pipeline', scripts: 'Scripts', settings: 'Settings', import: 'Import', clients: 'Clients', client: 'Client' }[name] || 'Lead Tracker') + ' · Lead Tracker';
   const ctx = { logout };
   try {
     let c;
@@ -147,6 +147,29 @@ async function boot() {
   if (!location.hash || location.hash === '#') location.hash = '#/today';
   else await route();
   warmUp();
+  startBadge();
+}
+/* The number of texts due right now (booked-call reminders) sits on the Scripts tab and goes away at 0. It is checked now, every minute while the app is open,
+   when you come back to the app, and whenever the Scripts page or a booking dialog changes something. It only updates while the app is open: nothing is pushed to the phone. */
+function setBadge(n) {
+  const a = document.querySelector('.nav a[data-nav="scripts"]');
+  if (!a) return;
+  let b = a.querySelector('.nav-badge');
+  if (!n) { if (b) b.remove(); a.removeAttribute('aria-label'); return; }
+  if (!b) { b = h('span', { class: 'nav-badge', 'aria-hidden': 'true' }); a.append(b); }
+  b.textContent = String(n);
+  a.setAttribute('aria-label', 'Scripts, ' + n + (n === 1 ? ' text is' : ' texts are') + ' due now');
+}
+async function refreshBadge() { if (!booted || document.hidden) return; try { setBadge((await api('GET', '/api/booked/due-count')).due); } catch (e) { /* the next check tries again */ } }
+let badgeOn = false;
+function startBadge() {
+  refreshBadge();
+  if (badgeOn) return;
+  badgeOn = true;
+  setInterval(refreshBadge, 60000);
+  document.addEventListener('visibilitychange', refreshBadge);
+  window.addEventListener('booked-changed', refreshBadge);
+  window.addEventListener('booked-count', (e) => setBadge(e.detail.due));
 }
 /* After the first screen is up, quietly fetch the screens you are most likely to open next. */
 let warmed = false;

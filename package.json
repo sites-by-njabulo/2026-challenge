@@ -12,7 +12,8 @@
     "test:clients-ui": "node --no-warnings test/clients-ui.js",
     "test:pg": "node --no-warnings test/via-pg.js flow && node --no-warnings test/via-pg.js ui",
     "test:other": "node --no-warnings test/migrate.js && node --no-warnings test/config.js && node --no-warnings test/rank.js",
-    "test:all": "node --no-warnings test/flow.js && node --no-warnings test/ui.js && node --no-warnings test/clients-ui.js && node --no-warnings test/via-pg.js flow && node --no-warnings test/via-pg.js ui && node --no-warnings test/migrate.js && node --no-warnings test/config.js && node --no-warnings test/rank.js"
+    "test:all": "node --no-warnings test/flow.js && node --no-warnings test/ui.js && node --no-warnings test/clients-ui.js && node --no-warnings test/scripts-ui.js && node --no-warnings test/via-pg.js flow && node --no-warnings test/via-pg.js ui && node --no-warnings test/migrate.js && node --no-warnings test/config.js && node --no-warnings test/rank.js",
+    "test:scripts-ui": "node --no-warnings test/scripts-ui.js"
   },
   "dependencies": {
     "pg": "^8.13.0"
