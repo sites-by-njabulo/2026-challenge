@@ -561,6 +561,12 @@ async function wholeDatabaseText() {
     await call('PATCH', '/api/leads/' + noOwner.id, { owner_name: 'Sam' });
     const tqw2 = (await call('GET', '/api/calls?ready_limit=400&now=' + encodeURIComponent(NOWQ))).json;
     check('calls queue: the lead joins the queue as soon as an owner name is saved', [...tqw2.queue.ready, ...tqw2.queue.later, ...tqw2.queue.no_tz].some((x) => x.id === noOwner.id));
+    const bigRev = (await call('POST', '/api/leads', { business_name: 'Big Reviews Queue Test', owner_name: 'Rae', phone: '(555) 320-2003', city: 'Queueville', state: 'NY', notes: 'Google rating 4.9 (1,105 reviews)' })).json.lead;
+    const smallRev = (await call('POST', '/api/leads', { business_name: 'Small Reviews Queue Test', owner_name: 'Ben', phone: '(555) 320-2004', city: 'Queueville', state: 'NY', notes: 'Google rating 4.7 (82 reviews)' })).json.lead;
+    const edgeRev = (await call('POST', '/api/leads', { business_name: 'Edge Reviews Queue Test', owner_name: 'Cy', phone: '(555) 320-2005', city: 'Queueville', state: 'NY', notes: 'Google rating 4.6 (100 reviews)' })).json.lead;
+    const tqv = (await call('GET', '/api/calls?ready_limit=400&later_limit=400&now=' + encodeURIComponent(NOWQ))).json;
+    const inQv = (id) => [...tqv.queue.ready, ...tqv.queue.later, ...tqv.queue.no_tz].some((x) => x.id === id);
+    check('calls queue: a new lead with more than 100 Google reviews stays out, 100 or fewer (and unknown) stay in', !inQv(bigRev.id) && inQv(smallRev.id) && inQv(edgeRev.id) && inQv(withOwner.id), [inQv(bigRev.id), inQv(smallRev.id), inQv(edgeRev.id)]);
     check('calls queue: with no odds anywhere the order is the original one (least time left, then id)', tqn.queue.ready.every((x, i, a) => i === 0 || a[i - 1].window.minsLeft < x.window.minsLeft || (a[i - 1].window.minsLeft === x.window.minsLeft && a[i - 1].id < x.id)), 1);
     check('queue and follow-up rows carry the odds fields', 'owner_odds' in tqn.queue.ready[0] && 'owner_odds_score' in tqn.queue.ready[0] && 'owner_odds' in (await call('GET', '/api/followups?limit=1')).json.rows[0], 1);
     // put some odds back for the export and migration checks

@@ -406,6 +406,13 @@ function leadLite(r, now, s, forCall) {
 const ACTIVE = "l.opted_out = 0 AND l.status NOT IN ('closed','not_interested')";
 /* A lead nobody has spoken to yet (status new) only enters the call queue when the owner name is known (his rule 2026-12-02). Leads already in a conversation stay in it. The leads without an owner are not deleted: they come back the moment an owner name is saved. */
 const CALL_ELIGIBLE = "l.opted_out = 0 AND l.status IN ('new','follow_up','replied') AND l.phone_norm IS NOT NULL AND (l.status <> 'new' OR (l.owner_name IS NOT NULL AND TRIM(l.owner_name) <> ''))";
+/* His rule 2026-12-03: a new lead whose Google profile shows more than 100 reviews is not worth a call, so it stays out of the call queue. Unknown review counts stay in. Leads already in a conversation are never hidden. */
+const MAX_REVIEWS_TO_CALL = 100;
+function tooBigToCall(r) {
+  if (r.status !== 'new') return false;
+  const m = String(r.notes || '').match(/Google rating ([\d.]+) \(([\d,]+) reviews\)/);
+  return !!m && Number(m[2].replace(/,/g, '')) > MAX_REVIEWS_TO_CALL;
+}
 const intOr0 = (v) => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(n, 100000) : 0; };
 
 async function todayData(now, followLimit) {
@@ -554,7 +561,7 @@ async function setOutreach(b, now) {
 async function callsData(now, period, readyLimit, laterLimit) {
   const s = await getSettings();
   const today = myDay(now, s);
-  const cands = (await db.all(LEAD_LIST_SQL + ` WHERE ${CALL_ELIGIBLE} AND (l.next_followup IS NULL OR l.next_followup <= ?)`, today)).map((r) => leadLite(r, now, s, true));
+  const cands = (await db.all(LEAD_LIST_SQL + ` WHERE ${CALL_ELIGIBLE} AND (l.next_followup IS NULL OR l.next_followup <= ?)`, today)).filter((r) => !tooBigToCall(r)).map((r) => leadLite(r, now, s, true));
   // best owner odds first (HIGH, MEDIUM, LOW, none), and inside each group the same order as before
   const ready = cands.filter((l) => l.window.ok).sort((a, b) => oddsRank(a.owner_odds) - oddsRank(b.owner_odds) || a.window.minsLeft - b.window.minsLeft || a.id - b.id);
   const slim = ({ rank_info, website, ...rest }) => rest; // the no-timezone rows do not open the panel
