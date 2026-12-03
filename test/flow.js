@@ -690,8 +690,8 @@ async function wholeDatabaseText() {
     const qr = tqr.queue.ready.find((x) => x.id === rkLead.id);
     check('rank_info: the call queue row carries the ranking and the website for the Open panel', qr && qr.rank_info && qr.rank_info.top3.length === 3 && qr.website === 'https://ranktest.example' && qr.owner_name === 'Rex Rank', qr);
     check('rank_info: a queue row with no ranking has null, not a missing field', tqr.queue.ready.some((x) => x.id !== rkLead.id && x.rank_info === null), 1);
-    check('rank_info: the rows below the fold (outside hours, no time zone) stay slim', [...tqr.queue.later, ...tqr.queue.no_tz].every((x) => !('rank_info' in x) && !('website' in x)), 1);
     check('rank_info: outside-hours rows carry the popup fields, no-time-zone rows stay slim', tqr.queue.later.every((x) => 'rank_info' in x && 'website' in x) && tqr.queue.no_tz.every((x) => !('rank_info' in x) && !('website' in x)), 1);
+    check('rank_info: the ranking is not added to Follow-ups or Today', !('rank_info' in (await call('GET', '/api/followups?limit=1')).json.rows[0]) && JSON.stringify((await call('GET', '/api/today')).json).indexOf('top3') === -1, 1);
     r = await call('POST', '/api/import/commit', { rows: [{ business_name: 'Rank Imp A', phone: '(555) 330-0002', city: 'Importville', state: 'PA', rank_info: JSON.stringify(RI) }, { business_name: 'Rank Imp B', phone: '(555) 330-0003', city: 'Importville', state: 'PA', rank_info: 'junk' }, { business_name: 'Rank Imp C', phone: '(555) 330-0004', city: 'Importville', state: 'PA' }], defaults: {}, mode: 'skip' });
     const impR = await db.all("SELECT business_name, rank_info FROM leads WHERE business_name LIKE 'Rank Imp %' ORDER BY business_name");
     check('rank_info: CSV import stores a good rank_info cell, ignores a junk one and keeps the row', r.json.added === 3 && impR[0].rank_info && impR[0].rank_info.my_rank === 5 && impR[1].rank_info === null && impR[2].rank_info === null, impR);
