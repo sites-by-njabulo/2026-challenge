@@ -130,6 +130,7 @@ async function boot() {
     return;
   }
   const me = await api('GET', '/api/me');
+  if (me.role !== 'client') document.body.classList.remove('portal-on');
   if (me.setup_needed || !me.authenticated) { booted = false; clientMode = false; renderAuth(me); return; }
   if (me.role === 'client') {
     /* a client only ever gets the portal. The owner screens are never loaded for them (and the server refuses their data anyway) */

@@ -9,30 +9,56 @@ import { guidesSection, guidesStatus, renderGuideScreen } from './guides-view.js
 const F = window.OnboardingForm;
 const CT = window.ContractText; // CT.CONTRACT_AFTER_FORM decides the order of Step 1 and Step 2
 
+/* The portal has its own look (portal.css, his petrol blue brand, Archivo Black + Manrope). It is only loaded here, so the owner screens never change. */
+function loadSkin() {
+  if (!document.getElementById('portal-skin-css')) {
+    const add = (attrs) => { const l = document.createElement('link'); for (const [k, v] of Object.entries(attrs)) l.setAttribute(k, v); document.head.append(l); };
+    add({ id: 'portal-skin-css', rel: 'stylesheet', href: '/portal.css?v=2' });
+    add({ rel: 'preconnect', href: 'https://fonts.googleapis.com' });
+    add({ rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' });
+    add({ rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Archivo+Black&family=Manrope:wght@400;500;600;700;800&display=swap' });
+  }
+  document.body.classList.add('portal-on');
+}
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const tabIcon = (inner) => { const s = document.createElementNS(SVG_NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = inner; return s; };
+/* the glass tab bar at the bottom: [tab key, label, icon] */
+const TABS = [
+  ['home', 'Home', '<path d="M3 10.5 12 3l9 7.5V19a2 2 0 0 1-2 2h-4v-6H9v6H5a2 2 0 0 1-2-2z"/>'],
+  ['project', 'Project', '<path d="M12.8 2.2a2 2 0 0 0-1.6 0L2.6 6.1a1 1 0 0 0 0 1.8l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9a1 1 0 0 0 0-1.8z"/><path d="M2 12a1 1 0 0 0 .6.9l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .6.9l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9A1 1 0 0 0 22 17"/>'],
+  ['todo', 'To-do', '<circle cx="12" cy="12" r="9.5"/><path d="m8.5 12.2 2.4 2.4 4.7-4.9"/>'],
+  ['messages', 'Messages', '<path d="M7.9 20A9 9 0 1 0 4 16.1L2.5 21.5z"/>'],
+  ['more', 'More', '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>'],
+];
+/* which tab holds which part of the page */
+const TAB_OF = { 'start-here': 'home', urgent: 'home', updates: 'home', project: 'project', timeline: 'project', ours: 'project', todo: 'todo', guides: 'todo', messages: 'messages', links: 'more', answers: 'more', account: 'more' };
+const tabFor = (id) => TAB_OF[id] || (String(id).startsWith('todo-') ? 'todo' : 'home');
+
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || 'there';
 const fmtWhen = (iso) => { try { return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } };
 
 /* ---------- invite link: choose a password ---------- */
 export async function renderInvite(root, token, onDone) {
+  loadSkin();
   const brand = h('div', { class: 'brand' }, h('span', { class: 'lamp on' }), 'Your project page');
   let who;
   try { who = await api('POST', '/api/invite/check', { token }); } catch (e) {
-    root.replaceChildren(h('div', { class: 'auth' }, h('div', { style: 'display:grid;gap:14px' }, brand, h('h1', { style: 'font-size:22px' }, 'This link cannot be used'),
+    root.replaceChildren(h('div', { class: 'portal-skin' }, h('div', { class: 'auth' }, h('div', { style: 'display:grid;gap:14px' }, brand, h('h1', { style: 'font-size:22px' }, 'This link cannot be used'),
       h('p', { class: 'muted' }, e.status === 429 ? e.message : 'It has expired or was already used. Ask us for a new link, or sign in if you already chose a password.'),
-      h('div', null, h('a', { class: 'btn', href: '#/', onclick: () => { history.replaceState(null, '', location.pathname); onDone(); } }, 'Go to sign in')))));
+      h('div', null, h('a', { class: 'btn', href: '#/', onclick: () => { history.replaceState(null, '', location.pathname); onDone(); } }, 'Go to sign in'))))));
     return;
   }
   const pw = h('input', { class: 'input', id: 'pw', name: 'password', type: 'password', autocomplete: 'new-password', minlength: '8', required: true, autofocus: true, enterkeyhint: 'go' });
   const err = h('div', { class: 'err', role: 'alert' });
   const btn = h('button', { class: 'btn', type: 'submit' }, 'Create my password');
-  root.replaceChildren(h('div', { class: 'auth' }, h('form', { onsubmit: async (e) => {
+  root.replaceChildren(h('div', { class: 'portal-skin' }, h('div', { class: 'auth' }, h('form', { onsubmit: async (e) => {
     e.preventDefault(); err.textContent = ''; btn.setAttribute('disabled', '');
     try { await api('POST', '/api/invite/accept', { token, password: pw.value }); history.replaceState(null, '', location.pathname); onDone(); } catch (ex) { err.textContent = ex.message; btn.removeAttribute('disabled'); }
   } }, brand, h('h1', { style: 'font-size:22px' }, 'Welcome, ' + firstName(who.name)),
   h('p', { class: 'muted' }, 'Choose a password to open the project page for ' + who.business_name + '. You will use ' + who.email + ' and this password to sign in next time.'),
   h('input', { class: 'sr-only', type: 'text', name: 'username', autocomplete: 'username', value: who.email, tabindex: '-1', 'aria-hidden': 'true', readonly: true }),
   h('div', { class: 'field' }, h('label', { for: 'pw' }, 'Password (8 or more characters)'), pw),
-  h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: (e) => { pw.type = e.target.checked ? 'text' : 'password'; } }), 'Show password'), err, btn)));
+  h('label', { class: 'check' }, h('input', { type: 'checkbox', onchange: (e) => { pw.type = e.target.checked ? 'text' : 'password'; } }), 'Show password'), err, btn))));
 }
 
 /* ---------- the portal ---------- */
@@ -50,23 +76,27 @@ const welcomeSeen = (email) => { try { return localStorage.getItem(welcomeKey(em
 const welcomeRemember = (email) => { try { localStorage.setItem(welcomeKey(email), '1'); } catch (e) { /* private mode: it just shows again next visit */ } };
 const STATE_WORDS = { todo: 'Not started', doing: 'In progress', done: 'Done' };
 const STATE_CHIP = { todo: 'chip flat muted', doing: 'chip dup', done: 'chip ok' };
-/* the small bar that lets a client jump: [section id, label] */
-const JUMPS = [['start-here', 'Start here'], ['project', 'Project'], ['todo', 'To-do'], ['updates', 'Updates'], ['messages', 'Messages'], ['links', 'Files'], ['account', 'Account']];
 
 export async function renderPortal(root, ctx) {
+  loadSkin();
   let data = await api('GET', '/api/portal');
   /* A client ALWAYS lands on the home page, after choosing a password and on every sign in. The form, the agreement and the guides open from here when they choose. */
   let view = 'home'; // 'home' | 'form' | 'answers' | 'contract' | 'guide'
+  let tab = 'home'; // which tab of the home screen: home | project | todo | messages | more
   let confirmMsg = null; // 'form' or 'sign': the thank you box on the home page after they send the answers or sign
   let msgDraft = '', stopForm = null, guideKey = null, openDir = null, welcomeGone = false;
   const shell = h('div', { class: 'portal' });
-  root.replaceChildren(shell);
+  const bar = h('nav', { class: 'p-tabbar', 'aria-label': 'Sections' }, h('span', { class: 'p-lens', 'aria-hidden': 'true' }),
+    ...TABS.map(([k, label, svg]) => h('button', { class: 'p-tab', type: 'button', id: 'tab-' + k, 'data-tab': k, onclick: () => setTab(k) }, tabIcon(svg), h('span', null, label), h('span', { class: 'p-badge', hidden: true }))));
+  root.replaceChildren(shell, bar);
 
   const run = async (fn) => { try { await fn(); } catch (e) { toast(e.message, { error: true }); } };
   const keepScroll = (fn) => { const y = window.scrollY; fn(); window.scrollTo(0, y); };
   const go = (v) => { if (v !== 'home') confirmMsg = null; view = v; draw(true); };
+  const setTab = (k) => { if (tab === k && view === 'home') { window.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' }); return; } tab = k; view = 'home'; draw(true); };
   /* scroll to a part of the home page and move the keyboard focus there */
   function jump(id) {
+    if (view !== 'home' || tab !== tabFor(id)) { tab = tabFor(id); view = 'home'; draw(false); }
     const el = document.getElementById(id);
     if (!el) return;
     if (el.tagName === 'DETAILS') el.open = true;
@@ -84,16 +114,11 @@ export async function renderPortal(root, ctx) {
   const clientOpen = () => data.tasks.filter((t) => t.assignee === 'client' && !t.done);
 
   /* ----- pieces ----- */
-  const header = (tight) => h('header', { class: 'p-head' + (tight ? ' tight' : '') }, h('div', { class: 'brand' }, h('span', { class: 'lamp on' }), data.client.business_name),
-    h('button', { class: 'btn ghost sm', type: 'button', id: 'portal-logout', onclick: ctx.logout }, icon('out', 16), 'Log out'));
+  const header = () => h('header', { class: 'p-head' }, h('div', { class: 'brand' }, h('span', { class: 'lamp', 'data-i': (String(data.client.business_name || 'P').trim()[0] || 'P').toUpperCase() }), data.client.business_name), h('span', { class: 'p-eyebrow' }, 'Project page'));
   const section = (id, title, count, ...kids) => h('section', { class: 'section p-sec', id }, h('div', { class: 'sec-head' }, h('h2', null, title), count == null ? null : h('span', { class: 'count' }, count)), ...kids);
   const sub = (id, title, count, ...kids) => h('section', { class: 'p-subsec', id }, h('div', { class: 'sec-head' }, h('h3', null, title), count == null ? null : h('span', { class: 'count' }, count)), ...kids);
   const who = (owner) => h('span', { class: 'p-who ' + (owner === 'you' ? 'you' : 'us') }, owner === 'you' ? 'You' : 'Us');
 
-  function jumpBar() {
-    return h('nav', { class: 'p-jump', 'aria-label': 'Jump to a part of this page' }, h('ul', null, ...JUMPS.map(([id, label]) => h('li', null,
-      h('a', { class: 'p-jump-link', href: '#' + id, 'data-jump': id, onclick: (e) => { e.preventDefault(); jump(id); } }, label)))));
-  }
   function hello() {
     return h('div', { class: 'p-welcome' }, h('h1', { class: 'p-hello' }, 'Hello, ' + firstName(data.client.name)),
       h('p', { class: 'muted p-biz' }, 'Your project page for ' + data.client.business_name),
@@ -303,7 +328,7 @@ export async function renderPortal(root, ctx) {
     const o = h('input', { class: 'input', id: 'pa-old', name: 'password', type: 'password', autocomplete: 'current-password' });
     const n = h('input', { class: 'input', id: 'pa-new', name: 'new-password', type: 'password', autocomplete: 'new-password' });
     const err = h('div', { class: 'err', role: 'alert' });
-    return h('details', { class: 'fold p-sec', id: 'account' }, h('summary', null, 'Your account', icon('chevR', 16)), h('div', { class: 'fold-body' },
+    return h('details', { class: 'fold p-sec', id: 'account', open: true }, h('summary', null, 'Your account', icon('chevR', 16)), h('div', { class: 'fold-body' },
       h('p', { class: 'muted' }, 'Signed in as ' + data.client.email),
       h('form', { style: 'display:grid;gap:12px;max-width:420px', onsubmit: async (e) => {
         e.preventDefault(); err.textContent = '';
@@ -311,12 +336,13 @@ export async function renderPortal(root, ctx) {
       } }, h('input', { class: 'sr-only', type: 'text', name: 'username', autocomplete: 'username', value: data.client.email, tabindex: '-1', 'aria-hidden': 'true', readonly: true }),
       h('div', { class: 'field' }, h('label', { for: 'pa-old' }, 'Current password'), o), h('div', { class: 'field' }, h('label', { for: 'pa-new' }, 'New password (8 or more characters)'), n), err,
       h('div', null, h('button', { class: 'btn ghost', type: 'submit' }, 'Change password'))),
-      h('div', null, h('button', { class: 'btn ghost', type: 'button', onclick: ctx.logout }, icon('out', 18), 'Log out'))));
+      h('div', null, h('button', { class: 'btn ghost', type: 'button', id: 'portal-logout', onclick: ctx.logout }, icon('out', 18), 'Log out'))));
   }
 
   /* ----- setup guides ----- */
   function openGuide(key) { guideKey = key; openDir = null; go('guide'); }
   function backFromGuide(scrollTo) {
+    tab = scrollTo ? tabFor(scrollTo) : 'todo';
     go('home');
     const el = scrollTo && document.getElementById(scrollTo);
     if (el) { el.scrollIntoView({ block: 'start' }); const box = el.querySelector('textarea'); if (box) box.focus({ preventScroll: true }); }
@@ -324,9 +350,32 @@ export async function renderPortal(root, ctx) {
 
   /* ----- screens ----- */
   function drawHome() {
-    shell.replaceChildren(header(true), jumpBar(), h('main', { class: 'p-main' },
-      hello(), welcomeStrip(), thanks(), startHere(), urgent(), project(), todoList(), guidesSection(data, openGuide, section), ourWork(), updates(), messages(), links(), answersCard(), account()));
-    if (data.messages.some((m) => m.unread)) api('POST', '/api/portal/read').then(() => { data.messages.forEach((m) => { m.unread = false; }); }).catch(() => {});
+    const parts = {
+      home: [hello(), welcomeStrip(), thanks(), startHere(), urgent(), updates()],
+      project: [project(), ourWork()],
+      todo: [todoList(), guidesSection(data, openGuide, section)],
+      messages: [messages()],
+      more: [links(), answersCard(), account()],
+    };
+    shell.replaceChildren(header(), h('main', { class: 'p-main', id: 'tab-' + tab + '-page' }, ...parts[tab]));
+    if (tab === 'messages' && data.messages.some((m) => m.unread)) api('POST', '/api/portal/read').then(() => { data.messages.forEach((m) => { m.unread = false; }); paintBar(); }).catch(() => {});
+  }
+  /* the glass tab bar: which tab is lit, and the little numbers on To-do and Messages */
+  function paintBar() {
+    const idx = Math.max(0, TABS.findIndex((t) => t[0] === tab));
+    bar.hidden = view !== 'home';
+    shell.classList.toggle('in-flow', view !== 'home');
+    requestAnimationFrame(() => bar.style.setProperty('--i', String(idx)));
+    const open = clientOpen().length, unread = data.messages.filter((m) => m.unread).length;
+    const late = clientOpen().some((t) => t.due_date && daysFromToday(t.due_date) <= DUE_SOON_DAYS) || formState() !== 'done' || signWaiting();
+    for (const b of bar.querySelectorAll('.p-tab')) {
+      const k = b.dataset.tab, n = k === 'todo' ? open : k === 'messages' ? unread : 0, badge = b.querySelector('.p-badge');
+      if (k === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+      b.classList.toggle('alert', k === 'todo' && late);
+      badge.textContent = n > 9 ? '9+' : String(n || '');
+      badge.hidden = !n;
+      b.setAttribute('aria-label', TABS.find((t) => t[0] === k)[1] + (n ? ', ' + n + (k === 'messages' ? ' new' : ' to do') : ''));
+    }
   }
   function drawForm() {
     const welcome = !Object.keys(data.form.answers).length && !data.form.reopened_at ? { title: 'Your business questions', text: 'It takes about 15 minutes. You can stop any time and come back. Your answers save as you go.' } : null;
@@ -335,7 +384,7 @@ export async function renderPortal(root, ctx) {
     stopForm = renderFormEditor(host, {
       answers: data.form.answers, welcome,
       save: async (answers) => { const r = await api('PUT', '/api/portal/form', { answers }); data.form = r.form; },
-      submit: async (answers) => { const r = await api('POST', '/api/portal/form/submit', { answers }); data.form = r.form; data = await api('GET', '/api/portal'); confirmMsg = 'form'; go('home'); },
+      submit: async (answers) => { const r = await api('POST', '/api/portal/form/submit', { answers }); data.form = r.form; data = await api('GET', '/api/portal'); confirmMsg = 'form'; tab = 'home'; go('home'); },
       onExit: () => { go('home'); toast('Saved. Come back any time.'); },
     });
   }
@@ -344,7 +393,7 @@ export async function renderPortal(root, ctx) {
     shell.replaceChildren(header(), h('main', { class: 'p-main' }, host));
     renderContractScreen(host, {
       back: () => go('home'),
-      changed: async () => { data = await api('GET', '/api/portal'); confirmMsg = 'sign'; },
+      changed: async () => { data = await api('GET', '/api/portal'); confirmMsg = 'sign'; tab = 'home'; },
     });
   }
   function drawGuide() {
@@ -367,6 +416,7 @@ export async function renderPortal(root, ctx) {
     if (view === 'form' && data.form.status === 'submitted') view = 'home';
     if (view === 'form') drawForm(); else if (view === 'answers') drawAnswers(); else if (view === 'contract') drawContract(); else if (view === 'guide') drawGuide(); else drawHome();
     document.title = data.client.business_name + ' · Your project';
+    paintBar();
     if (top) window.scrollTo(0, 0);
   }
   draw(true);
@@ -375,5 +425,5 @@ export async function renderPortal(root, ctx) {
   const stop = autoRefresh(async () => {
     try { const fresh = await api('GET', '/api/portal'); if (view === 'home') { data = fresh; keepScroll(draw); } } catch (e) { /* ignore, try again next time */ }
   }, 60000, () => view !== 'home' || /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || '') || !!document.querySelector('dialog[open]'));
-  return () => { stop(); if (stopForm) stopForm(); };
+  return () => { stop(); if (stopForm) stopForm(); bar.remove(); document.body.classList.remove('portal-on'); };
 }
