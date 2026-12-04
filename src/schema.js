@@ -192,6 +192,18 @@ async function provision() {
   const look = await db.get(LOOK, TABLES);
   if (!(look.secured === TABLES.length && look.mailbox === 1 && look.odds === 3 && look.sess === 2 && look.deposit === 3 && look.tguide === 1)) await db.exec(DDL);
   await db.run(FIX_OLD_STATUS);
+  await clearAutoFollowUps();
+}
+
+/* One time, 2026-12-04: follow-ups used to be set automatically after every contact. They are his choice now, so every lead
+   that sat in the Follow up stage because of that is taken out (status back to New, no date). The ids, old status and old
+   dates are kept in settings under followups_cleared_backup_2026_12_04 so it can be undone. Runs once (flag in settings). */
+async function clearAutoFollowUps() {
+  const flag = await db.run("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO NOTHING RETURNING key", 'followups_cleared_2026_12_04', new Date().toISOString());
+  if (!flag.rows || !flag.rows.length) return;
+  const rows = await db.all("SELECT id, status, next_followup FROM leads WHERE status = 'follow_up' OR (status = 'new' AND next_followup IS NOT NULL)");
+  await db.run("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", 'followups_cleared_backup_2026_12_04', JSON.stringify(rows));
+  await db.run("UPDATE leads SET status = 'new', next_followup = NULL WHERE status = 'follow_up' OR (status = 'new' AND next_followup IS NOT NULL)");
 }
 
 let ready = null;
