@@ -47,7 +47,7 @@ async function request(method, path, key, body, headers) {
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(15000),
     });
-  } catch (e) { throw new LineError('network', 'Could not reach PhoneValidator. Check your internet and try again.'); }
+  } catch (e) { const why = String((e && e.cause && (e.cause.code || e.cause.message)) || (e && (e.name + ': ' + e.message)) || '').replace(/pv_(live|test)_w+/g, '<key>').slice(0, 140); throw new LineError('network', 'Could not reach PhoneValidator (' + why + '). Check your internet and try again.'); }
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch (e) { /* not json */ }
