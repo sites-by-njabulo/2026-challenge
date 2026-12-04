@@ -1647,6 +1647,96 @@ async function wholeDatabaseText() {
       await wipeThrottle();
     }
 
+    /* ---------- phone line type (PhoneValidator, against a pretend server; no real key, no real call) ---------- */
+    {
+      const PV_LIVE = 'pv_live_' + crypto.randomBytes(8).toString('hex'), PV_TEST = 'pv_test_' + crypto.randomBytes(8).toString('hex');
+      const pv = await require('./linetype-mock.js').startMock(4396, [PV_LIVE, PV_TEST]);
+      process.env.PHONEVALIDATOR_BASE = 'http://127.0.0.1:4396';
+      delete process.env.PHONEVALIDATOR_API_KEY;
+      const pvPosts = () => pv.calls.filter((x) => x.method === 'POST' && x.path === '/v5/lookups');
+      const seen = [];   // every response body of the line type endpoints and lead views, to prove the key never shows up
+      const sc = async (m, u, b) => { const x = await call(m, u, b); seen.push(JSON.stringify(x.json)); return x; };
+      try {
+        // park every earlier lead as already checked, so this section only sees its own leads
+        await db.run("UPDATE leads SET line_checked_at = ?, line_phone = phone_norm, line_valid = 1, line_type = 'unknown'", new Date().toISOString());
+        const mk = async (name, phone, owner, note) => (await call('POST', '/api/leads', { business_name: name, phone, owner_name: owner || undefined, city: 'Linetown', state: 'PA', notes: note || undefined })).json.lead.id;
+        const small = 'Google rating 4.9 (40 reviews)';
+        const A = await mk('LT Mobile Owner', '(555) 990-1230', 'Pat Lee');
+        const B = await mk('LT Landline NoOwner', '(555) 990-1233', '', small);
+        const C = await mk('LT Owner Voip', '(555) 990-1235', 'Sam Cole');
+        const D = await mk('LT Invalid', '(555) 990-1237', '', small);
+        const E = await mk('LT Tollfree', '(555) 990-1236', '', small);
+        const F = await mk('LT Mobile NoOwner', '(555) 990-1231', '', small);
+        const G = await mk('LT Landline Owner', '(555) 990-1234', 'Kim Fox');
+        let r = await sc('GET', '/api/linetype/status');
+        check('phone types: with no key the status says to add PHONEVALIDATOR_API_KEY in Vercel', r.status === 200 && r.json.key === 'none' && /PHONEVALIDATOR_API_KEY/.test(r.json.message) && r.json.unchecked === 7, r.json);
+        r = await sc('POST', '/api/linetype/run', { limit: 5 });
+        check('phone types: running with no key is refused with the same plain message', r.status === 400 && /PHONEVALIDATOR_API_KEY in Vercel, then redeploy/.test(r.json.error) && pvPosts().length === 0, r.json);
+        process.env.PHONEVALIDATOR_API_KEY = PV_TEST;
+        r = await sc('GET', '/api/linetype/status');
+        check('phone types: a test key is recognised and explained', r.json.key === 'test' && /live key/.test(r.json.message), r.json);
+        r = await sc('POST', '/api/linetype/run', { limit: 5 });
+        check('phone types: a test key stops the run at once, says why, and saves nothing', r.status === 200 && r.json.stopped && r.json.stopped.code === 'test_key' && r.json.done === 0 && r.json.remaining === 7, r.json);
+        process.env.PHONEVALIDATOR_API_KEY = PV_LIVE;
+        r = await sc('GET', '/api/linetype/status');
+        check('phone types: live key, balance from the account call, 7 numbers waiting', r.json.key === 'live' && r.json.unchecked === 7 && r.json.account && r.json.account.balance === '10.0000' && r.json.account.trial_lookups_remaining === '100', r.json);
+        const before = pvPosts().length;
+        r = await sc('POST', '/api/linetype/run', { limit: 3 });
+        check('phone types: "Test 5" style run checks only as many as asked', r.status === 200 && r.json.done === 3 && r.json.remaining === 4 && !r.json.stopped, r.json);
+        const got = async (id) => (await sc('GET', '/api/leads/' + id)).json.lead;
+        const la = await got(A), lc = await got(C), lg = await got(G), lb = await got(B);
+        check('phone types: owner known leads are checked first (Pat, Sam, Kim) and the others wait', la.line_type === 'mobile' && lc.line_type === 'voip' && lg.line_type === 'landline' && lb.line_type == null && lb.line_checked_at == null, [la.line_type, lc.line_type, lg.line_type, lb.line_type]);
+        check('phone types: carrier, VoIP provider and checked time are saved', la.carrier === 'T-MOBILE' && la.line_valid === true && lc.voip_provider === 'Google Voice' && !!la.line_checked_at, [la.carrier, lc.voip_provider]);
+        const first = pvPosts().slice(before);
+        check('phone types: one request per number, with the bearer key, a +1 number, US default and an idempotency key', first.length === 3 && first.every((x) => x.auth === 'Bearer ' + PV_LIVE && /^\+1555990123\d$/.test(JSON.parse(x.body).phone_number) && JSON.parse(x.body).default_country === 'US' && /^lt-\d+-[0-9a-f]{16}$/.test(x.idem)), first.map((x) => [x.auth.slice(0, 14), x.body, x.idem]));
+        check('phone types: the key was never sent in the address', pv.calls.every((x) => !x.search && !x.path.includes('pv_')), pv.calls.map((x) => x.path + x.search));
+        r = await sc('POST', '/api/linetype/run', { limit: 40 });
+        check('phone types: the rest are checked and nothing is left', r.json.done === 4 && r.json.remaining === 0 && r.json.counts.mobile === 2 && r.json.counts.landline === 2 && r.json.counts.voip === 1 && r.json.counts.toll_free === 1 && r.json.counts.invalid === 1, r.json);
+        const ld = await got(D);
+        check('phone types: a number that is not in service is marked invalid, with no line type', ld.line_valid === false && ld.line_type == null, [ld.line_valid, ld.line_type]);
+        const posted = pvPosts().length;
+        r = await sc('POST', '/api/linetype/run', { limit: 40 });
+        check('phone types: running again checks nothing and sends no new lookups', r.json.done === 0 && r.json.remaining === 0 && pvPosts().length === posted, [r.json, pvPosts().length - posted]);
+        let list = (await sc('GET', '/api/leads?line=mobile')).json;
+        check('phone types: the Mobile filter returns exactly the two mobile leads', list.rows.map((x) => x.id).sort().join() === [A, F].sort().join(), list.rows.map((x) => x.id));
+        list = (await sc('GET', '/api/leads?line=invalid')).json;
+        check('phone types: the Invalid filter returns the dead number', list.rows.length === 1 && list.rows[0].id === D, list.rows.map((x) => x.id));
+        list = (await sc('GET', '/api/leads?line=landline')).json;
+        check('phone types: the Landline filter returns both landline leads (never hidden)', list.rows.map((x) => x.id).sort().join() === [B, G].sort().join(), list.rows.map((x) => x.id));
+        list = (await sc('GET', '/api/leads?line=unchecked')).json;
+        check('phone types: nothing is left in Not checked yet', list.total === 0, list.total);
+        list = (await sc('GET', '/api/leads?sort=mobile&q=linetown&limit=1000')).json;
+        const pos = (id) => list.rows.findIndex((x) => x.id === id);
+        check('phone types: Mobile first sort puts mobile with an owner, then mobile, then VoIP at the top and invalid last', pos(A) === 0 && pos(F) === 1 && pos(C) === 2 && pos(G) > pos(C) && pos(D) > pos(G), [A, F, C, G, D].map(pos));
+        // the call queue: mobile with owner, mobile, VoIP, the rest, landline, invalid; nobody is hidden
+        const qd = (await sc('GET', '/api/calls?ready_limit=400&now=2027-03-10T17:00:00Z')).json.queue;
+        const order = qd.ready.filter((x) => x.business_name.startsWith('LT ')).map((x) => x.business_name);
+        check('phone types: the call queue ranks mobile with owner, mobile, VoIP, toll free, landline, invalid, and lists all 7', order.join('|') === 'LT Mobile Owner|LT Mobile NoOwner|LT Owner Voip|LT Tollfree|LT Landline NoOwner|LT Landline Owner|LT Invalid', order);
+        // a changed phone number makes the old answer stale
+        r = await sc('PATCH', '/api/leads/' + A, { phone: '(555) 990-1239' });
+        check('phone types: editing the phone number clears the old line type and counts it as unchecked again', r.json.lead.line_type == null && r.json.lead.line_checked_at == null && (await sc('GET', '/api/linetype/status')).json.unchecked === 1, r.json.lead);
+        // problems stop the run cleanly
+        pv.state.mode = 'no_funds';
+        r = await sc('POST', '/api/linetype/run', { limit: 5 });
+        check('phone types: an empty balance (402) stops the run with a plain message and saves nothing', r.json.stopped && r.json.stopped.code === 'no_funds' && /balance/i.test(r.json.stopped.message) && r.json.done === 0 && r.json.remaining === 1, r.json);
+        pv.state.mode = 'bad_key';
+        r = await sc('POST', '/api/linetype/run', { limit: 5 });
+        check('phone types: a refused key (401) stops the run and points at the Vercel setting', r.json.stopped && r.json.stopped.code === 'bad_key' && /PHONEVALIDATOR_API_KEY/.test(r.json.stopped.message), r.json);
+        pv.state.mode = 'ok';
+        pv.state.rateOnce = 1;
+        const t0 = Date.now(), n0 = pvPosts().length;
+        r = await sc('POST', '/api/linetype/run', { limit: 5 });
+        check('phone types: a busy answer (429) is waited out and the number still gets checked', r.json.done === 1 && r.json.remaining === 0 && pvPosts().length - n0 === 2 && Date.now() - t0 >= 900, [r.json, pvPosts().length - n0, Date.now() - t0]);
+        const la2 = await got(A);
+        check('phone types: the re-checked lead has its new answer (ends in 9, landline)', la2.line_type === 'landline', la2.line_type);
+        const all = seen.join('\n') + JSON.stringify((await call('GET', '/api/settings')).json) + JSON.stringify((await call('GET', '/api/health')).json) + JSON.stringify((await call('GET', '/api/leads/' + A)).json);
+        check('phone types: the API key never appears in any response of the app', !all.includes(PV_LIVE) && !all.includes(PV_TEST) && !all.includes(PV_LIVE.slice(8)) && !all.includes(PV_TEST.slice(8)), 1);
+      } finally {
+        delete process.env.PHONEVALIDATOR_API_KEY; delete process.env.PHONEVALIDATOR_BASE;
+        pv.close();
+      }
+    }
+
     /* ---------- login lockout (last, it blocks this machine for 10 minutes) ---------- */
     let last = 0;
     for (let i = 0; i < 7; i++) last = (await call('POST', '/api/login', { password: 'nope-' + i }, { noCookie: true })).status;

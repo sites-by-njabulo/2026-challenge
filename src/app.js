@@ -7,6 +7,7 @@ const zlib = require('node:zlib');
 const Lib = require('../public/lib.js');
 const db = require('./db');
 const { ensureSchema } = require('./schema');
+const LT = require('./linetype');
 
 /* ---------------- settings ---------------- */
 const DEFAULTS = {
@@ -120,6 +121,18 @@ const asObject = (v) => { if (v && typeof v === 'string') { try { return JSON.pa
 const colValue = (row, c) => { const v = row[c]; if (v === undefined) return null; return c === 'rank_info' && v && typeof v === 'object' ? JSON.stringify(v) : v; };
 
 const ODDS_RANK_SQL = "CASE l.owner_odds WHEN 'HIGH' THEN 0 WHEN 'MEDIUM' THEN 1 WHEN 'LOW' THEN 2 ELSE 3 END";
+/* Mobile first: a mobile number is the likeliest to reach the owner. Landline is only ranked lower, never hidden. Unchecked sits in the middle, an invalid number last. */
+const LINE_RANK_SQL = "CASE WHEN l.line_phone IS DISTINCT FROM l.phone_norm OR l.line_checked_at IS NULL THEN 3 WHEN l.line_valid = 0 THEN 5 WHEN l.line_type = 'mobile' THEN 0 WHEN l.line_type = 'voip' THEN 1 WHEN l.line_type = 'landline' THEN 4 ELSE 2 END";
+/* The call queue order (his ask 2026-12-04): mobile with a known owner name, then mobile, then VoIP, then the rest, landline after that, invalid numbers last. */
+function lineGroup(r) {
+  if (!r.line_checked_at || r.line_phone !== r.phone_norm) return 3;
+  if (r.line_valid === 0) return 5;
+  const owner = !!(r.owner_name && String(r.owner_name).trim());
+  if (r.line_type === 'mobile') return owner ? 0 : 1;
+  if (r.line_type === 'voip') return 2;
+  if (r.line_type === 'landline') return 4;
+  return 3;
+}
 const oddsRank = (o) => (o === 'HIGH' ? 0 : o === 'MEDIUM' ? 1 : o === 'LOW' ? 2 : 3);
 
 /* Take loose input, return a clean, normalised lead object (only keys present in `input` for updates). */
@@ -158,11 +171,18 @@ function normaliseLead(input, base) {
   return f;
 }
 
+/* the phone line columns as the screens use them: a type, whether the number is in service, and the carrier details for a tooltip */
+function lineView(r) {
+  if (!r || !('line_checked_at' in r)) return {};
+  const fresh = !!r.line_checked_at && r.line_phone === r.phone_norm;
+  return { line_type: fresh ? r.line_type : null, line_valid: fresh && r.line_valid != null ? !!r.line_valid : null, carrier: fresh ? r.carrier : null,
+    line_ported: fresh && r.line_ported != null ? !!r.line_ported : null, voip_provider: fresh ? r.voip_provider : null, line_checked_at: fresh ? r.line_checked_at : null, line_phone: undefined };
+}
 function leadView(r) {
   if (!r) return null;
   const tz = Lib.tzForLead(r);
   const channels = r.channels ? String(r.channels).split(',').map((x) => { const [channel, n] = x.split(':'); return { channel, count: Number(n) }; }) : [];
-  return { ...r, rank_info: asObject(r.rank_info), channels, opted_out: !!r.opted_out, is_demo: !!r.is_demo, tz, tz_source: r.timezone ? 'set' : tz ? 'state' : null };
+  return { ...r, rank_info: asObject(r.rank_info), channels, opted_out: !!r.opted_out, is_demo: !!r.is_demo, tz, tz_source: r.timezone ? 'set' : tz ? 'state' : null, ...lineView(r) };
 }
 const getLeadRow = (id) => db.get('SELECT * FROM leads WHERE id = ?', id);
 
@@ -300,6 +320,9 @@ async function listLeads(q) {
   else if (q.channel) { where.push('EXISTS (SELECT 1 FROM contacts cc WHERE cc.lead_id = l.id AND cc.channel = ?)'); args.push(q.channel); }
   if (q.owner_odds === 'none') where.push('l.owner_odds IS NULL');
   else if (normOdds(q.owner_odds)) { where.push('l.owner_odds = ?'); args.push(normOdds(q.owner_odds)); }
+  if (q.line === 'unchecked') where.push('(l.line_checked_at IS NULL OR l.line_phone IS DISTINCT FROM l.phone_norm)');
+  else if (q.line === 'invalid') where.push('(l.line_valid = 0 AND l.line_phone = l.phone_norm)');
+  else if (LT.LINE_TYPES.includes(q.line)) { where.push('(l.line_type = ? AND l.line_phone = l.phone_norm)'); args.push(q.line); }
   if (q.opted === '1') where.push('l.opted_out = 1');
   if (q.opted === '0') where.push('l.opted_out = 0');
   if (q.demo === '1') where.push('l.is_demo = 1');
@@ -311,6 +334,7 @@ async function listLeads(q) {
     followup: '(l.next_followup IS NULL), l.next_followup ASC, l.id ASC',
     touched: 'last_at DESC NULLS LAST, l.id DESC',
     odds: ODDS_RANK_SQL + ', l.owner_odds_score DESC NULLS LAST, l.created_at DESC, l.id DESC',
+    mobile: LINE_RANK_SQL + ", (CASE WHEN l.owner_name IS NULL OR l.owner_name = '' THEN 1 ELSE 0 END), " + ODDS_RANK_SQL + ', l.created_at DESC, l.id DESC',
   }[q.sort] || 'l.created_at DESC, l.id DESC';
   const limit = Math.min(Number(q.limit) || 200, 1000), offset = Number(q.offset) || 0;
   const rows = await db.all(LEAD_LIST_SQL + w + ' ORDER BY ' + sort + ' LIMIT ? OFFSET ?', ...args, limit, offset);
@@ -399,6 +423,7 @@ function leadLite(r, now, s, forCall) {
   return {
     id: r.id, business_name: r.business_name, owner_name: r.owner_name, phone: r.phone, city: r.city, state: r.state, trade: r.trade,
     owner_odds: r.owner_odds || null, owner_odds_score: r.owner_odds_score == null ? null : r.owner_odds_score,
+    ...lineView(r),
     status: r.status, next_followup: r.next_followup, tz, competitor_checked: r.competitor_checked, competitor_checked_date: r.competitor_checked_date,
     last_at: r.last_at, last_channel: r.last_channel, last_outcome: r.last_outcome, contact_count: r.contact_count,
     window: w,
@@ -572,13 +597,15 @@ async function setOutreach(b, now) {
   return outreachDay(b.day, now);
 }
 
+/* lineGroup works on a lead row or on the lite view the queue uses (the lite view only carries a fresh line type) */
+const lineGroupOf = (l) => lineGroup({ line_checked_at: l.line_checked_at, line_phone: 'x', phone_norm: 'x', line_valid: l.line_valid === false ? 0 : 1, line_type: l.line_type, owner_name: l.owner_name });
 /* Calls page: the call queue and the numbers that matter for calling. */
 async function callsData(now, period, readyLimit, laterLimit) {
   const s = await getSettings();
   const today = myDay(now, s);
   const cands = (await db.all(LEAD_LIST_SQL + ` WHERE ${CALL_ELIGIBLE} AND ((l.next_followup IS NULL AND l.status = 'new' AND NOT EXISTS (SELECT 1 FROM contacts x WHERE x.lead_id = l.id)) OR l.next_followup <= ?)`, today)).filter((r) => !tooBigToCall(r)).map((r) => leadLite(r, now, s, true));
   // best owner odds first (HIGH, MEDIUM, LOW, none), and inside each group the same order as before
-  const ready = cands.filter((l) => l.window.ok).sort((a, b) => oddsRank(a.owner_odds) - oddsRank(b.owner_odds) || a.window.minsLeft - b.window.minsLeft || a.id - b.id);
+  const ready = cands.filter((l) => l.window.ok).sort((a, b) => lineGroupOf(a) - lineGroupOf(b) || oddsRank(a.owner_odds) - oddsRank(b.owner_odds) || a.window.minsLeft - b.window.minsLeft || a.id - b.id);
   const slim = ({ rank_info, website, ...rest }) => rest; // the no-timezone rows do not open the panel
   const later = cands.filter((l) => !l.window.ok && !l.window.unknown).sort((a, b) => a.window.minsUntilOpen - b.window.minsUntilOpen || a.id - b.id);
   const noTz = cands.filter((l) => l.window.unknown).map(slim);
@@ -1221,6 +1248,7 @@ route('PATCH', '/api/leads/:id', async (c) => {
   if (!f.business_name) throw bad('Business name is required.');
   if (!f.source) f.source = 'other';
   await writeLead(id, f);
+  if (cur.phone_norm !== f.phone_norm) await db.run('UPDATE leads SET line_type = NULL, carrier = NULL, line_ported = NULL, voip_provider = NULL, line_valid = NULL, line_checked_at = NULL, line_phone = NULL WHERE id = ?', id);
   return leadDetail(id);
 });
 route('DELETE', '/api/leads/:id', async (c) => {
@@ -1306,6 +1334,70 @@ route('GET', '/api/cron/zapmail', async (c) => {
   const r = await zapmailSync();
   return { ok: true, synced: true, mailboxes: r.mailboxes };
 }, { open: true });
+
+/* ---------------- phone line type (PhoneValidator) ---------------- */
+const NEEDS_LINE_CHECK = "l.phone_norm IS NOT NULL AND l.opted_out = 0 AND l.status NOT IN ('closed','not_interested') AND (l.line_checked_at IS NULL OR l.line_phone IS DISTINCT FROM l.phone_norm)";
+const NO_KEY_MESSAGE = 'Add PHONEVALIDATOR_API_KEY in Vercel, then redeploy.';
+async function lineCounts() {
+  const r = await db.get(`SELECT
+    COUNT(*) FILTER (WHERE l.phone_norm IS NOT NULL) AS with_phone,
+    COUNT(*) FILTER (WHERE l.line_checked_at IS NOT NULL AND l.line_phone = l.phone_norm) AS checked,
+    COUNT(*) FILTER (WHERE l.line_phone = l.phone_norm AND l.line_type = 'mobile') AS mobile,
+    COUNT(*) FILTER (WHERE l.line_phone = l.phone_norm AND l.line_type = 'landline') AS landline,
+    COUNT(*) FILTER (WHERE l.line_phone = l.phone_norm AND l.line_type = 'voip') AS voip,
+    COUNT(*) FILTER (WHERE l.line_phone = l.phone_norm AND l.line_type = 'toll_free') AS toll_free,
+    COUNT(*) FILTER (WHERE l.line_phone = l.phone_norm AND l.line_type = 'unknown') AS unknown,
+    COUNT(*) FILTER (WHERE l.line_phone = l.phone_norm AND l.line_valid = 0) AS invalid,
+    COUNT(*) FILTER (WHERE ${NEEDS_LINE_CHECK}) AS unchecked
+    FROM leads l`);
+  const n = (v) => Number(v) || 0;
+  return { with_phone: n(r.with_phone), checked: n(r.checked), unchecked: n(r.unchecked),
+    counts: { mobile: n(r.mobile), landline: n(r.landline), voip: n(r.voip), toll_free: n(r.toll_free), unknown: n(r.unknown), invalid: n(r.invalid) } };
+}
+async function lineStatus() {
+  const key = LT.apiKey(), mode = LT.keyMode(key);
+  const out = { key: mode, message: mode === 'none' ? NO_KEY_MESSAGE : mode === 'test' ? 'A test key is set. Test keys only answer a few fixed test numbers, so real leads cannot be checked. Put the live key in PHONEVALIDATOR_API_KEY, then redeploy.' : null, ...(await lineCounts()), account: null, account_error: null };
+  if (mode !== 'none') {
+    try {
+      const a = await LT.account(key);
+      const pick = (...ks) => { for (const k of ks) if (a && a[k] != null && typeof a[k] !== 'object') return String(a[k]); return null; };
+      out.account = { balance: pick('balance'), trial_lookups_remaining: pick('trial_lookups_remaining'), price: pick('price', 'price_per_lookup', 'cost_per_lookup') };
+    } catch (e) { out.account_error = e.message; }
+  }
+  return out;
+}
+/* Checks the next leads that have no answer yet, owner known first. Stops after about 8 seconds so one call fits a serverless
+   function, and the screen calls again until nothing is left. A stop reason (bad key, no balance) ends the run with a plain message. */
+async function lineRun(body) {
+  const key = LT.apiKey();
+  if (!key) throw bad(NO_KEY_MESSAGE);
+  const limit = Math.max(1, Math.min(Number(body && body.limit) || 40, 100));
+  const deadline = Date.now() + 8000;
+  const rows = await db.all(`SELECT l.id, l.phone_norm FROM leads l WHERE ${NEEDS_LINE_CHECK}
+    ORDER BY (CASE WHEN l.owner_name IS NULL OR l.owner_name = '' THEN 1 ELSE 0 END), ${ODDS_RANK_SQL}, l.id LIMIT ?`, limit);
+  let done = 0, failed = 0, stopped = null, next = 0;
+  const worker = async () => {
+    while (!stopped && next < rows.length && Date.now() < deadline) {
+      const lead = rows[next++];
+      try {
+        const cols = LT.toColumns(await LT.lookup(key, lead.id, lead.phone_norm));
+        await db.run('UPDATE leads SET line_type = ?, carrier = ?, line_ported = ?, voip_provider = ?, line_valid = ?, line_checked_at = ?, line_phone = ? WHERE id = ? AND phone_norm = ?',
+          cols.line_type, cols.carrier, cols.line_ported, cols.voip_provider, cols.line_valid, nowIso(), lead.phone_norm, lead.id, lead.phone_norm);
+        done++;
+      } catch (e) {
+        if (LT.STOP_CODES.has(e.code)) { stopped = { code: e.code, message: e.message }; return; }
+        failed++;
+        if (e.code === 'rate_limited' || e.code === 'unavailable' || e.code === 'network') { stopped = stopped || { code: e.code, message: e.message + ' Try again in a minute.' }; return; }
+      }
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  if (!stopped && !done && failed) stopped = { code: 'error', message: 'The lookups did not go through. Try again in a minute, or check your PhoneValidator account.' };
+  const st = await lineCounts();
+  return { done, failed, remaining: st.unchecked, counts: st.counts, checked: st.checked, stopped };
+}
+route('GET', '/api/linetype/status', () => lineStatus());
+route('POST', '/api/linetype/run', (c) => lineRun(c.body));
 
 /* import / export */
 route('POST', '/api/import/preview', (c) => importPreview(c.body));

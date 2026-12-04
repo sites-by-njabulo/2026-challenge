@@ -167,6 +167,15 @@ textarea.input { min-height: 96px; resize: vertical; line-height: 1.5; }
 .chip.dup { background: var(--warn-wash); border-color: #ecd49a; color: var(--warn); }
 .chip.demo { color: var(--info); border-color: #bcd0ea; background: var(--info-wash); }
 .chip.demo::before { display: none; }
+.chip.line { color: var(--ink-2); }
+.chip.line-mobile { --c: var(--lamp); background: var(--lamp-wash); border-color: #b5dccd; color: var(--lamp); font-weight: 600; }
+.chip.line-landline, .chip.line-toll-free { --c: #9d998a; }
+.chip.line-voip { --c: #1d4f91; }
+.chip.line-invalid { background: var(--danger-wash); border-color: #e3b5b0; color: var(--danger); }
+.chip.line-invalid::before { background: var(--danger); }
+.linecheck { margin: 0 0 22px; padding: 14px 16px 16px; border: 1px solid var(--rule); border-radius: 12px; background: var(--white); }
+.linecheck [hidden] { display: none !important; }
+.linecheck-actions { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 12px; }
 /* owner odds: quiet slate chip, the dot fills up with the odds (ring = low, half = medium, full = high) */
 .chip.odds { color: var(--ink-2); background: var(--white); border-color: var(--rule-strong); }
 .chip.odds::before { width: 9px; height: 9px; box-sizing: border-box; background: transparent; border: 1.5px solid #4a5568; }

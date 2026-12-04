@@ -1,4 +1,4 @@
-import { h, Lib, icon, api, toast, dialog, head, confirmDialog, loc, statusChip, oddsChip, ODDS_CHOICES, relDay, fmtDateTime, fmtDay, money, myTz, myDay, telLink, windowMarker, timesLine, tzLabel, state, CHANNEL_ICON, channelChips } from './ui.js';
+import { h, Lib, icon, api, toast, dialog, head, confirmDialog, loc, statusChip, oddsChip, lineChip, ODDS_CHOICES, relDay, fmtDateTime, fmtDay, money, myTz, myDay, telLink, windowMarker, timesLine, tzLabel, state, CHANNEL_ICON, channelChips } from './ui.js';
 import { logPanel } from './log.js';
 import { openLeadForm } from './leads.js';
 import { openBookDialog, bothZones, until } from './bookcall.js';
@@ -87,7 +87,7 @@ export async function renderLead(view, id) {
     oddsSel.addEventListener('change', () => patch({ owner_odds: oddsSel.value || null }, 'Owner odds saved'));
     const info = h('section', { class: 's-info' }, h('div', { class: 'sec-head' }, h('h2', null, 'Contact')),
       h('dl', { class: 'kv', style: 'padding-top:14px' },
-        h('dt', null, 'Phone'), h('dd', null, telLink(l.phone)),
+        h('dt', null, 'Phone'), h('dd', null, telLink(l.phone), lineChip(l) ? ' ' : '', lineChip(l)),
         h('dt', null, 'Owner odds'), h('dd', null, oddsSel, l.owner_odds && l.owner_odds_score != null ? h('div', { class: 'muted small', style: 'padding-top:4px' }, 'Score ' + l.owner_odds_score + ' of 100') : null),
         h('dt', null, 'Email'), h('dd', null, l.email ? h('a', { href: 'mailto:' + l.email }, l.email) : h('span', { class: 'muted' }, 'None')),
         h('dt', null, 'Website'), h('dd', null, l.website ? h('a', { href: /^https?:/.test(l.website) ? l.website : 'https://' + l.website, target: '_blank', rel: 'noopener' }, l.website) : h('span', { class: 'muted' }, 'None')),

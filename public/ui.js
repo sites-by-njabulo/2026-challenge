@@ -187,6 +187,16 @@ export function oddsChip(l) {
   if (!ODDS_WORD[o]) return null;
   return h('span', { class: 'chip odds odds-' + o.toLowerCase(), role: 'img', 'aria-label': 'Owner odds: ' + ODDS_WORD[o] }, ODDS_WORD[o] + ' odds');
 }
+/* Phone line type from the lookup: Mobile (green dot), Landline, VoIP (provider in the tooltip), Toll free, Invalid number. Nothing is shown until a number has been checked. */
+const LINE_WORD = { mobile: 'Mobile', landline: 'Landline', voip: 'VoIP', toll_free: 'Toll free' };
+export function lineChip(l) {
+  if (!l) return null;
+  if (l.line_valid === false) return h('span', { class: 'chip line line-invalid', title: 'This number is not in service', role: 'img', 'aria-label': 'Phone line: invalid number' }, 'Invalid number');
+  const t = l.line_type;
+  if (!LINE_WORD[t]) return null;
+  const tip = [t === 'voip' && l.voip_provider ? 'VoIP: ' + l.voip_provider : LINE_WORD[t], t !== 'voip' ? l.carrier : null, l.line_ported ? 'ported' : null].filter(Boolean).join(', ');
+  return h('span', { class: 'chip line line-' + t.replace('_', '-'), title: tip, role: 'img', 'aria-label': 'Phone line: ' + tip }, LINE_WORD[t]);
+}
 export function loc(l) { return [l.city, l.state].filter(Boolean).join(', '); }
 export function ownerLine(l) { return [l.owner_name, l.trade].filter(Boolean).join(' · '); }
 export function telLink(phone) {

@@ -36,6 +36,15 @@ ALTER TABLE contacts ADD COLUMN IF NOT EXISTS mailbox TEXT;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS owner_odds TEXT;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS owner_odds_score INTEGER;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS rank_info JSONB;
+/* Phone line type (PhoneValidator, 2026-12-04): mobile, landline, voip, toll_free or unknown. line_phone is the number that was checked,
+   so a lead whose phone is edited later counts as unchecked again. line_valid 0 means the number is not in service. */
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS line_type TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS carrier TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS line_ported INTEGER;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS voip_provider TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS line_valid INTEGER;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS line_checked_at TEXT;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS line_phone TEXT;
 CREATE INDEX IF NOT EXISTS idx_contacts_lead ON contacts(lead_id, "at");
 CREATE INDEX IF NOT EXISTS idx_contacts_at ON contacts("at");
 CREATE TABLE IF NOT EXISTS deals (
@@ -185,12 +194,13 @@ const LOOK = `SELECT
   (SELECT COUNT(*) FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE s.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity AND c.relname = ANY(?::text[])) AS secured,
   (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'contacts' AND column_name = 'mailbox') AS mailbox,
   (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'leads' AND column_name IN ('owner_odds', 'owner_odds_score', 'rank_info')) AS odds,
+  (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'leads' AND column_name IN ('line_type', 'carrier', 'line_ported', 'voip_provider', 'line_valid', 'line_checked_at', 'line_phone')) AS linecols,
   (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'sessions' AND column_name IN ('role', 'client_id')) AS sess,
   (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'clients' AND column_name IN ('deposit_received', 'deposit_received_at', 'deposit_note')) AS deposit,
   (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'client_tasks' AND column_name = 'guide') AS tguide`;
 async function provision() {
   const look = await db.get(LOOK, TABLES);
-  if (!(look.secured === TABLES.length && look.mailbox === 1 && look.odds === 3 && look.sess === 2 && look.deposit === 3 && look.tguide === 1)) await db.exec(DDL);
+  if (!(look.secured === TABLES.length && look.mailbox === 1 && look.odds === 3 && look.linecols === 7 && look.sess === 2 && look.deposit === 3 && look.tguide === 1)) await db.exec(DDL);
   await db.run(FIX_OLD_STATUS);
   await clearAutoFollowUps();
 }

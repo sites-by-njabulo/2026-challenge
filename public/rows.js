@@ -1,5 +1,5 @@
 /* Row builders shared by Today, Follow-ups and Calls. */
-import { h, Lib, icon, loc, statusChip, oddsChip, relDay, ago, telLink, windowMarker, timesLine, fmtDay, CHANNEL_ICON } from './ui.js';
+import { h, Lib, icon, loc, statusChip, oddsChip, lineChip, relDay, ago, telLink, windowMarker, timesLine, fmtDay, CHANNEL_ICON } from './ui.js';
 import { logPanel } from './log.js';
 import { openPeek } from './peek.js';
 
@@ -43,7 +43,7 @@ export function queueRow(l, now, win, ctx) {
     : h('span', { class: 'btn sm', 'aria-disabled': 'true', title: w.ok ? 'No phone number' : 'Outside calling hours' }, icon('phone', 16), 'Call');
   li.append(
     h('span', { class: 'lamp ' + (w.ok ? 'on' : w.unknown ? 'warn' : '') }),
-    h('div', { class: 'who' }, h('a', { href: '#/lead/' + l.id }, l.business_name), l.owner_odds ? ' ' : '', oddsChip(l),
+    h('div', { class: 'who' }, h('a', { href: '#/lead/' + l.id }, l.business_name), l.owner_odds ? ' ' : '', oddsChip(l), lineChip(l) ? ' ' : '', lineChip(l),
       h('div', { class: 'meta' }, [l.owner_name, l.trade, loc(l)].filter(Boolean).join(' · ')),
       h('div', { class: 'meta' }, telLink(l.phone), l.competitor_checked_date ? ' · competitor checked ' + fmtDay(l.competitor_checked_date) : h('span', { class: 'err', style: 'font-weight:400' }, ' · no competitor check yet'))),
     h('div', { class: 'when' }, windowMarker(w), h('div', null, timesLine(l.tz, now, w))),

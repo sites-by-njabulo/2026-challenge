@@ -1,5 +1,6 @@
-import { h, Lib, icon, api, toast, dialog, head, loc, statusChip, oddsChip, ODDS_CHOICES, relDay, ago, debounce, state, myTz, myDay, CHANNEL_ICON, tzLabel, channelChips, responsiveFold } from './ui.js';
+import { h, Lib, icon, api, toast, dialog, head, loc, statusChip, oddsChip, lineChip, ODDS_CHOICES, relDay, ago, debounce, state, myTz, myDay, CHANNEL_ICON, tzLabel, channelChips, responsiveFold } from './ui.js';
 
+import { phoneTypesBox } from './linetype.js';
 const FIELD_IDS = ['business_name', 'owner_name', 'phone', 'email', 'website', 'city', 'state', 'trade', 'source', 'source_link', 'batch', 'timezone', 'notes', 'owner_odds'];
 
 /* Shows possible duplicates and opt-out matches. */
@@ -107,7 +108,7 @@ export function openLeadForm(opts) {
 }
 
 /* ---------------- list page ---------------- */
-const q = { q: '', status: '', trade: '', source: '', batch: '', channel: '', opted: '', owner_odds: '', sort: 'recent' };
+const q = { q: '', status: '', trade: '', source: '', batch: '', channel: '', opted: '', owner_odds: '', line: '', sort: 'recent' };
 const PAGE = 50;
 const pg = { limit: PAGE };
 
@@ -125,17 +126,18 @@ export async function renderLeads(view) {
     el.addEventListener('change', () => { q[key] = el.value; pg.limit = PAGE; paintBadge(); load(); });
     return el;
   };
-  const sort = h('select', { class: 'input', 'aria-label': 'Sort' }, ...[['recent', 'Newest first'], ['name', 'Name A to Z'], ['followup', 'Follow-up soonest'], ['touched', 'Last touched'], ['odds', 'Best odds first']].map(([v, l]) => h('option', { value: v }, l)));
+  const sort = h('select', { class: 'input', 'aria-label': 'Sort' }, ...[['recent', 'Newest first'], ['name', 'Name A to Z'], ['followup', 'Follow-up soonest'], ['touched', 'Last touched'], ['odds', 'Best odds first'], ['mobile', 'Mobile first']].map(([v, l]) => h('option', { value: v }, l)));
   sort.value = q.sort;
   sort.addEventListener('change', () => { q.sort = sort.value; pg.limit = PAGE; load(); });
   search.addEventListener('input', debounce(() => { q.q = search.value; pg.limit = PAGE; load(); }, 250));
   const badge = h('span', { class: 'pill-count', hidden: true });
-  const FILTER_KEYS = ['status', 'trade', 'source', 'batch', 'channel', 'opted', 'owner_odds'];
+  const FILTER_KEYS = ['status', 'trade', 'source', 'batch', 'channel', 'opted', 'owner_odds', 'line'];
   const paintBadge = () => { const n = FILTER_KEYS.filter((k) => q[k]).length; badge.textContent = n; badge.hidden = !n; };
 
   view.append(
     h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Leads'), h('p', { class: 'sub' }, 'One record per business. Every call, DM and email lives on its timeline.')),
       h('div', { class: 'actions' }, h('a', { class: 'btn ghost', href: '#/import' }, icon('upload', 18), 'Import CSV'), h('button', { class: 'btn', type: 'button', onclick: () => openLeadForm({ onSaved: (r) => { location.hash = '#/lead/' + r.lead.id; } }) }, icon('plus', 18), 'Add lead'))),
+    phoneTypesBox(() => load()),
     h('div', { class: 'filterbar' }, search,
       responsiveFold(h('details', { class: 'filters' }, h('summary', { class: 'btn ghost' }, icon('leads', 18), 'Filters and sort', badge),
         h('div', { class: 'fgrid' },
@@ -145,6 +147,7 @@ export async function renderLeads(view) {
           sel('batch', 'All batches', facets.batches.map((b) => [b, b])),
           sel('channel', 'Contacted via: any', [...Lib.CHANNELS.map((c) => [c.id, c.label]), ['none', 'Not contacted yet']]),
           sel('owner_odds', 'Owner odds: any', [...ODDS_CHOICES, ['none', 'Not set']]),
+          sel('line', 'Phone type: any', [['mobile', 'Mobile'], ['landline', 'Landline'], ['voip', 'VoIP'], ['toll_free', 'Toll free'], ['unknown', 'Unknown'], ['invalid', 'Invalid number'], ['unchecked', 'Not checked yet']]),
           sel('opted', 'Opt-out: any', [['0', 'Not opted out'], ['1', 'Opted out']]), sort)), FILTER_KEYS.some((k) => q[k]))),
     h('div', { class: 'sec-head' }, h('h2', null, 'Results'), count), list);
 
@@ -167,7 +170,7 @@ function table(rows) {
   return h('div', { class: 'table-wrap' }, h('table', { class: 't cards' },
     h('thead', null, h('tr', null, ...['Business', 'Where', 'Status', 'Follow-up', 'Contacted via'].map((t) => h('th', null, t)))),
     h('tbody', null, ...rows.map((l) => h('tr', { class: 'click', tabindex: '0', onclick: (e) => { if (!e.target.closest('a')) location.hash = '#/lead/' + l.id; }, onkeydown: (e) => { if (e.key === 'Enter') location.hash = '#/lead/' + l.id; } },
-      h('td', null, h('a', { href: '#/lead/' + l.id, style: 'font-weight:600' }, l.business_name), l.owner_odds ? [' ', oddsChip(l)] : '', l.opted_out ? [' ', h('span', { class: 'chip optout flat' }, 'Opted out')] : '', l.is_demo ? [' ', h('span', { class: 'chip demo' }, 'Demo')] : '',
+      h('td', null, h('a', { href: '#/lead/' + l.id, style: 'font-weight:600' }, l.business_name), l.owner_odds ? [' ', oddsChip(l)] : '', lineChip(l) ? [' ', lineChip(l)] : '', l.opted_out ? [' ', h('span', { class: 'chip optout flat' }, 'Opted out')] : '', l.is_demo ? [' ', h('span', { class: 'chip demo' }, 'Demo')] : '',
         [l.owner_name, l.trade].filter(Boolean).length ? h('div', { class: 'muted small' }, [l.owner_name, l.trade].filter(Boolean).join(' \u00b7 ')) : ''),
       h('td', { 'data-label': 'Where', class: loc(l) || l.tz ? 'where' : 'na' }, loc(l), l.tz ? h('div', { class: 'muted small' }, tzLabel(l.tz)) : ''),
       h('td', null, statusChip(l.status)),
