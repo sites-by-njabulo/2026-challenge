@@ -154,14 +154,18 @@ async function wholeDatabaseText() {
     r = await call('POST', `/api/leads/${maple}/contacts`, { channel: 'call', outcome: 'sent' });
     check('outcome that does not belong to the channel is refused', r.status === 400, r.status);
     r = await call('POST', `/api/leads/${maple}/contacts`, { channel: 'call', outcome: 'no_answer', content: 'Rang out' });
-    check('call logged, status becomes Follow up', r.status === 200 && r.json.lead.status === 'follow_up', r.json);
-    check('automatic follow-up lands on a working day', r.json.followup && ![0, 6].includes(new Date(r.json.followup + 'T12:00:00Z').getUTCDay()), r.json.followup);
+    check('call logged with no follow-up chosen: no date is set and the lead does NOT move to Follow up', r.status === 200 && r.json.lead.status === 'new' && !r.json.followup && !r.json.lead.next_followup, r.json);
+    const pickedDay = Lib.addBizDays(new Date().toISOString().slice(0, 10), 3);
+    r = await call('POST', `/api/leads/${maple}/contacts`, { channel: 'call', outcome: 'no_answer', followup: pickedDay });
+    check('a follow-up date he picks moves the lead to Follow up with exactly that date', r.status === 200 && r.json.lead.status === 'follow_up' && r.json.lead.next_followup === pickedDay, r.json);
+    r = await call('POST', `/api/leads/${maple}/contacts`, { channel: 'call', outcome: 'gatekeeper' });
+    check('logging again with no follow-up chosen takes the lead out of Follow up and clears the date', r.status === 200 && r.json.lead.status === 'new' && r.json.lead.next_followup === null, r.json);
     r = await call('POST', `/api/leads/${maple}/contacts`, { channel: 'instagram_dm', outcome: 'sent', content: 'Opener' });
     check('Instagram DM logged on the same lead', r.status === 200, r.status);
     r = await call('POST', `/api/leads/${maple}/contacts`, { channel: 'facebook_dm', outcome: 'replied', content: 'Yes send it' });
     check('reply moves status to Replied', r.json.lead.status === 'replied', r.json.lead.status);
     r = await call('GET', `/api/leads/${maple}`);
-    check('one lead, three entries on its timeline', r.json.contacts.length === 3 && new Set(r.json.contacts.map((c) => c.channel)).size === 3, r.json.contacts.length);
+    check('one lead, five entries on its timeline', r.json.contacts.length === 5 && new Set(r.json.contacts.map((c) => c.channel)).size === 3, r.json.contacts.length);
     r = await call('POST', `/api/leads/${maple}/contacts`, { channel: 'call', outcome: 'not_interested' });
     check('Not interested closes the follow-up', r.json.lead.status === 'not_interested' && r.json.lead.next_followup === null, r.json.lead);
     r = await call('POST', `/api/leads/${maple}/contacts`, { channel: 'call', outcome: 'no_answer' });
@@ -269,18 +273,18 @@ async function wholeDatabaseText() {
     const tq2 = (await call('GET', '/api/calls?ready_limit=400')).json;
     check('after logging a call the lead leaves today\'s queue (follow-up is set)', !allQ(tq2).some((x) => x.id === calledLead.id), 1);
     const hangLead = (await call('POST', '/api/leads', { business_name: 'Hung Up Co', phone: '(555) 777-0101', city: 'Hangtown', state: 'OH' })).json.lead.id;
-    r = await call('POST', `/api/leads/${hangLead}/contacts`, { channel: 'call', outcome: 'hung_up' });
-    check('"Hung up" is a valid call outcome, sets a follow-up date and moves the lead to follow-up', r.status === 200 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.json.followup)) && r.json.lead.status === 'follow_up', r.json);
+    r = await call('POST', `/api/leads/${hangLead}/contacts`, { channel: 'call', outcome: 'hung_up', followup: '2030-01-07' });
+    check('"Hung up" is a valid call outcome, keeps the follow-up date he picked and moves the lead to follow-up', r.status === 200 && r.json.followup === '2030-01-07' && r.json.lead.status === 'follow_up', r.json);
     r = await call('POST', `/api/leads/${hangLead}/contacts`, { channel: 'email', outcome: 'hung_up' });
     check('"Hung up" is not offered on other channels', r.status === 400, r.status);
     const dialsBefore = (await call('GET', '/api/calls?period=today')).json.dials_today;
     const failLead = (await call('POST', '/api/leads', { business_name: 'Failed Call Co', phone: '(555) 777-0202', city: 'Failtown', state: 'OH' })).json.lead.id;
     r = await call('POST', `/api/leads/${failLead}/contacts`, { channel: 'call', outcome: 'call_failed' });
-    check('"Call failed" is a valid call outcome with a follow-up for the next working day', r.status === 200 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.json.followup)), r.json);
+    check('"Call failed" is a valid call outcome and sets no automatic follow-up', r.status === 200 && !r.json.followup, r.json);
     check('"Call failed" is not counted as a dial', (await call('GET', '/api/calls?period=today')).json.dials_today === dialsBefore, dialsBefore);
     const mistakeLead = (await call('POST', '/api/leads', { business_name: 'Mistake Co', phone: '(555) 777-0303', city: 'Oopstown', state: 'OH' })).json.lead.id;
     r = await call('POST', `/api/leads/${mistakeLead}/contacts`, { channel: 'call', outcome: 'mistake', note: 'I fumbled it' });
-    check('"Mistake" is a valid call outcome, counts as a dial and sets a follow-up', r.status === 200 && /^\d{4}-\d{2}-\d{2}$/.test(String(r.json.followup)) && (await call('GET', '/api/calls?period=today')).json.dials_today === dialsBefore + 1, r.json);
+    check('"Mistake" is a valid call outcome, counts as a dial and sets no automatic follow-up', r.status === 200 && !r.json.followup && (await call('GET', '/api/calls?period=today')).json.dials_today === dialsBefore + 1, r.json);
 
     /* ---------- follow-ups page: many leads ---------- */
     const todayKey = (await call('GET', '/api/today')).json.progress.today;
@@ -658,9 +662,9 @@ async function wholeDatabaseText() {
     r = await call('PUT', '/api/calls/day?now=' + encodeURIComponent(NOW_0230), { day: '2027-03-10', field: 'calls', value: 5 });
     check('day start 3: at 02:30 SAST you cannot log the 10th yet ("has not happened yet"), but you can log the 9th', r.status === 400 && /not happened/.test(r.json.error) && (await call('PUT', '/api/calls/day?now=' + encodeURIComponent(NOW_0230), { day: '2027-03-09', field: 'calls', value: 4 })).status === 200, r.status);
     await call('PUT', '/api/calls/day?now=' + encodeURIComponent(NOW_0230), { day: '2027-03-09', field: 'calls', value: 1 }); // put the adjustment back
-    r = await call('POST', '/api/leads/' + dsLead.id + '/contacts?now=' + encodeURIComponent(NOW_0230), { channel: 'call', outcome: 'no_answer' });
-    const wantFollow = Lib.addBizDays('2027-03-09', Lib.FOLLOWUP_DAYS.no_answer);
-    check('day start 3: a follow-up set automatically at 02:30 SAST counts from the previous day', r.status === 200 && r.json.lead.next_followup === wantFollow, [r.json.lead && r.json.lead.next_followup, wantFollow]);
+    r = await call('POST', '/api/leads/' + dsLead.id + '/contacts?now=' + encodeURIComponent(NOW_0230), { channel: 'call', outcome: 'no_answer', followup: Lib.addBizDays('2027-03-09', 2) });
+    const wantFollow = Lib.addBizDays('2027-03-09', 2);
+    check('day start 3: a follow-up he picks is kept as given and nothing is set automatically', r.status === 200 && r.json.lead.next_followup === wantFollow, [r.json.lead && r.json.lead.next_followup, wantFollow]);
     // the lead's own clock is exact whatever the start hour is
     const dsQ = (await call('POST', '/api/leads', { business_name: 'Day Start Queue Test', owner_name: 'Test Owner', phone: '(555) 340-0002', city: 'Dayville', state: 'NY' })).json.lead;
     const qAt = async () => (await call('GET', '/api/calls?ready_limit=400&now=' + encodeURIComponent(NOW_0230))).json.queue;

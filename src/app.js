@@ -256,16 +256,15 @@ async function addContact(leadId, b, now) {
   if (!Lib.OUTCOMES[b.channel].includes(b.outcome)) throw bad('Outcome "' + b.outcome + '" is not valid for ' + b.channel + '.');
   let at = nowIso();
   if (b.at) { const d = new Date(b.at); if (isNaN(d)) throw bad('Bad date/time.'); at = d.toISOString(); }
-  const status = nextStatus(lead.status, b.outcome);
-  let followup;
-  if (b.followup !== undefined) {
-    if (b.followup && !isDate(b.followup)) throw bad('Follow-up must be a date.');
-    followup = b.followup || null;
-  } else {
-    const days = Lib.FOLLOWUP_DAYS[b.outcome];
-    followup = days == null || ['closed', 'not_interested', 'call_booked', 'proposal_sent'].includes(status) && days == null
-      ? null : Lib.addBizDays(await todayKey(now), days);
+  let status = nextStatus(lead.status, b.outcome);
+  /* Follow-ups are HIS choice (2026-12-04). Logging a contact never sets a follow-up date by itself, and a lead only
+     enters the Follow up stage when a follow-up date is picked. Gatekeepers and not-interested leads stay out. */
+  let followup = null;
+  if (b.followup) {
+    if (!isDate(b.followup)) throw bad('Follow-up must be a date.');
+    followup = b.followup;
   }
+  if (status === 'follow_up' && !followup) status = lead.status === 'follow_up' ? 'new' : lead.status;
   if (status === 'closed' || status === 'not_interested') followup = null;
   const direction = ['replied'].includes(b.outcome) ? 'in' : 'out';
   return tx(async () => {
@@ -577,7 +576,7 @@ async function setOutreach(b, now) {
 async function callsData(now, period, readyLimit, laterLimit) {
   const s = await getSettings();
   const today = myDay(now, s);
-  const cands = (await db.all(LEAD_LIST_SQL + ` WHERE ${CALL_ELIGIBLE} AND (l.next_followup IS NULL OR l.next_followup <= ?)`, today)).filter((r) => !tooBigToCall(r)).map((r) => leadLite(r, now, s, true));
+  const cands = (await db.all(LEAD_LIST_SQL + ` WHERE ${CALL_ELIGIBLE} AND ((l.next_followup IS NULL AND l.status = 'new' AND NOT EXISTS (SELECT 1 FROM contacts x WHERE x.lead_id = l.id)) OR l.next_followup <= ?)`, today)).filter((r) => !tooBigToCall(r)).map((r) => leadLite(r, now, s, true));
   // best owner odds first (HIGH, MEDIUM, LOW, none), and inside each group the same order as before
   const ready = cands.filter((l) => l.window.ok).sort((a, b) => oddsRank(a.owner_odds) - oddsRank(b.owner_odds) || a.window.minsLeft - b.window.minsLeft || a.id - b.id);
   const slim = ({ rank_info, website, ...rest }) => rest; // the no-timezone rows do not open the panel

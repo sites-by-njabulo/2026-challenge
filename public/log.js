@@ -23,7 +23,7 @@ function followupDate(choice, customDate) {
 export function logPanel(lead, opts) {
   opts = opts || {};
   const compact = !!opts.compact;
-  const st = { channel: opts.fixedChannel || lastChannel(opts.defaultChannel), followup: 'auto' };
+  const st = { channel: opts.fixedChannel || lastChannel(opts.defaultChannel), followup: 'none' };
   const root = h('div', { class: 'logpanel' });
   if (lead.opted_out) {
     root.append(h('div', { class: 'banner danger' }, icon('ban'), h('div', null, h('strong', null, 'Opted out. '), 'Logging is switched off on every channel for this lead.')));
@@ -36,8 +36,8 @@ export function logPanel(lead, opts) {
   const note = h('input', { class: 'input', id: 'lg-note-' + lead.id, placeholder: 'Anything to remember' });
   const when = h('input', { class: 'input', type: 'datetime-local', id: 'lg-at-' + lead.id });
   const fu = h('select', { class: 'input', id: 'lg-fu-' + lead.id, 'aria-label': 'Next follow-up' },
-    h('option', { value: 'auto' }, 'Follow-up: automatic'), h('option', { value: '+1' }, 'Tomorrow'), h('option', { value: '+3' }, 'In 3 working days'),
-    h('option', { value: '+7' }, 'In 7 working days'), h('option', { value: 'none' }, 'No follow-up'), h('option', { value: 'date' }, 'Pick a date'));
+    h('option', { value: 'none' }, 'No follow-up'), h('option', { value: '+1' }, 'Follow up tomorrow'), h('option', { value: '+3' }, 'In 3 working days'),
+    h('option', { value: '+7' }, 'In 7 working days'), h('option', { value: 'date' }, 'Pick a date'));
   const mailbox = h('select', { class: 'input', id: 'lg-mb-' + lead.id, 'aria-label': 'Sent from mailbox' }, h('option', { value: '' }, 'Sent from: pick the mailbox'));
   const mailboxField = h('div', { class: 'field', hidden: true }, h('label', { for: mailbox.id }, 'Sent from'), mailbox);
   getMailboxes().then((list) => { if (!list.length) return; for (const m of list) mailbox.append(h('option', { value: m }, m)); drawOutcomes(); try { const last = localStorage.getItem('lt.mailbox'); if (last && list.includes(last)) mailbox.value = last; } catch (e) { /* ignore */ } });
