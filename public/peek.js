@@ -107,8 +107,8 @@ export function openPeek(l, now, win, opener, onLogged) {
           ? h('a', { class: 'peek-site', href: site, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Website of ' + l.business_name + ' (opens in a new tab)' }, Lib.normWebsite(l.website) || site)
           : h('span', { class: 'muted' }, 'None listed')))),
       ...(oddsWhy ? [h('p', { class: 'hint peek-why' }, oddsWhy + ' Small profiles are where the owner usually picks up.')] : []),
-      h('div', { class: 'peek-book' }, h('button', { class: 'btn ghost', type: 'button', dataset: { act: 'booked-call' }, onclick: () => openBookDialog({ leadId: l.id, onSaved: () => { if (onLogged) onLogged(); } }) }, icon('phone', 18), 'Booked a call')),
       h('section', { class: 'peek-scriptsec', 'aria-label': 'Call script' }, h('h3', { class: 'peek-sub' }, 'Script'), tabs, panel),
+      h('div', { class: 'peek-book' }, h('button', { class: 'btn ghost', type: 'button', dataset: { act: 'booked-call' }, onclick: () => openBookDialog({ leadId: l.id, onSaved: () => { if (onLogged) onLogged(); } }) }, icon('phone', 18), 'Booked a call')),
       h('section', { class: 'peek-maps', 'aria-label': 'Google Maps ranking' }, h('h3', { class: 'peek-sub' }, 'Where they rank on Google Maps'), rankBlock(l)),
       h('section', { class: 'peek-log', 'aria-label': 'Log the call' }, h('h3', { class: 'peek-sub' }, 'After the call'),
         h('div', { class: 'field' }, h('label', { for: whoIn.id }, 'Who I spoke to'), whoIn),
