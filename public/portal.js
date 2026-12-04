@@ -7,31 +7,31 @@ import './contract-text.js';
 import { renderContractScreen, fmtSigned } from './contract-view.js';
 import { guidesSection, guidesStatus, renderGuideScreen } from './guides-view.js';
 const F = window.OnboardingForm;
+const G = window.Guides; // the guide words, the agency email and the YouTube link check
 const CT = window.ContractText; // CT.CONTRACT_AFTER_FORM decides the order of Step 1 and Step 2
 
-/* The portal has its own look (portal.css, his petrol blue brand, Manrope, flat and calm like a Notion page). It is only loaded here, so the owner screens never change. */
+/* The portal has its own look (portal.css, version 4: calm and Apple-like, the system font, a pale page, white rounded cards, a liquid glass tab bar).
+   Each client gets a little of their own brand: their logo top left and their colour as the one accent. It is only loaded here, so the owner screens never change. */
 function loadSkin() {
   if (!document.getElementById('portal-skin-css')) {
-    const add = (attrs) => { const l = document.createElement('link'); for (const [k, v] of Object.entries(attrs)) l.setAttribute(k, v); document.head.append(l); };
-    add({ id: 'portal-skin-css', rel: 'stylesheet', href: '/portal.css?v=3' });
-    add({ rel: 'preconnect', href: 'https://fonts.googleapis.com' });
-    add({ rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' });
-    add({ rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap' });
+    const l = document.createElement('link'); l.id = 'portal-skin-css'; l.rel = 'stylesheet'; l.href = '/portal.css?v=4'; document.head.append(l);
   }
   document.body.classList.add('portal-on');
 }
+const DEFAULT_BRAND = '#2D5B75';
+const brandOf = (c) => (c && /^#[0-9a-f]{6}$/i.test(c.brand_color || '') ? c.brand_color : DEFAULT_BRAND);
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const tabIcon = (inner) => { const s = document.createElementNS(SVG_NS, 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); s.innerHTML = inner; return s; };
-/* the glass tab bar at the bottom: [tab key, label, icon] */
+/* the glass tab bar at the bottom: [tab key, label, icon]. No Messages tab: clients talk to us on WhatsApp or Instagram, where they get a notification. */
 const TABS = [
   ['home', 'Home', '<path d="M3 10.5 12 3l9 7.5V19a2 2 0 0 1-2 2h-4v-6H9v6H5a2 2 0 0 1-2-2z"/>'],
   ['project', 'Project', '<path d="M12.8 2.2a2 2 0 0 0-1.6 0L2.6 6.1a1 1 0 0 0 0 1.8l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9a1 1 0 0 0 0-1.8z"/><path d="M2 12a1 1 0 0 0 .6.9l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .6.9l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9A1 1 0 0 0 22 17"/>'],
   ['todo', 'To-do', '<circle cx="12" cy="12" r="9.5"/><path d="m8.5 12.2 2.4 2.4 4.7-4.9"/>'],
-  ['messages', 'Messages', '<path d="M7.9 20A9 9 0 1 0 4 16.1L2.5 21.5z"/>'],
   ['more', 'More', '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>'],
 ];
 /* which tab holds which part of the page */
-const TAB_OF = { 'start-here': 'home', urgent: 'home', updates: 'home', project: 'project', timeline: 'project', ours: 'project', todo: 'todo', guides: 'todo', messages: 'messages', links: 'more', answers: 'more', account: 'more' };
+const TAB_OF = { 'start-here': 'home', urgent: 'home', updates: 'home', explainer: 'home', project: 'project', timeline: 'project', ours: 'project', todo: 'todo', guides: 'todo', contact: 'more', links: 'more', answers: 'more', account: 'more' };
+const TITLES = { project: 'Your project', todo: 'To-do', more: 'More' };
 const tabFor = (id) => TAB_OF[id] || (String(id).startsWith('todo-') ? 'todo' : 'home');
 
 const firstName = (n) => String(n || '').trim().split(/\s+/)[0] || 'there';
@@ -82,13 +82,15 @@ export async function renderPortal(root, ctx) {
   let data = await api('GET', '/api/portal');
   /* A client ALWAYS lands on the home page, after choosing a password and on every sign in. The form, the agreement and the guides open from here when they choose. */
   let view = 'home'; // 'home' | 'form' | 'answers' | 'contract' | 'guide'
-  let tab = 'home'; // which tab of the home screen: home | project | todo | messages | more
+  let tab = 'home'; // which tab of the home screen: home | project | todo | more
   let confirmMsg = null; // 'form' or 'sign': the thank you box on the home page after they send the answers or sign
-  let msgDraft = '', stopForm = null, guideKey = null, openDir = null, welcomeGone = false;
+  let stopForm = null, guideKey = null, openDir = null, welcomeGone = false;
   const shell = h('div', { class: 'portal' });
   const bar = h('nav', { class: 'p-tabbar', 'aria-label': 'Sections' }, h('span', { class: 'p-lens', 'aria-hidden': 'true' }),
     ...TABS.map(([k, label, svg]) => h('button', { class: 'p-tab', type: 'button', id: 'tab-' + k, 'data-tab': k, onclick: () => setTab(k) }, tabIcon(svg), h('span', null, label), h('span', { class: 'p-badge', hidden: true }))));
   root.replaceChildren(shell, bar);
+  /* the client's own colour is the one accent on every screen, the bar included */
+  const paintBrand = () => { const c = brandOf(data.client); for (const el of [shell, bar]) el.style.setProperty('--accent', c); };
 
   const run = async (fn) => { try { await fn(); } catch (e) { toast(e.message, { error: true }); } };
   const keepScroll = (fn) => { const y = window.scrollY; fn(); window.scrollTo(0, y); };
@@ -114,15 +116,56 @@ export async function renderPortal(root, ctx) {
   const clientOpen = () => data.tasks.filter((t) => t.assignee === 'client' && !t.done);
 
   /* ----- pieces ----- */
-  const header = () => h('header', { class: 'p-head' }, h('div', { class: 'brand' }, h('span', { class: 'lamp', 'data-i': (String(data.client.business_name || 'P').trim()[0] || 'P').toUpperCase() }), data.client.business_name), h('span', { class: 'p-eyebrow' }, 'Project page'));
+  /* the client's logo top left. With no logo yet: a small tile with their first letter and the business name. */
+  const header = () => {
+    const c = data.client;
+    const mono = (c.business_name || 'P').trim()[0].toUpperCase();
+    return h('header', { class: 'p-head' }, c.logo_url
+      ? h('img', { class: 'p-logo', src: c.logo_url, alt: c.business_name, decoding: 'async' })
+      : h('div', { class: 'p-mono-wrap' }, h('span', { class: 'p-mono', 'aria-hidden': 'true' }, mono), h('span', { class: 'p-bizname' }, c.business_name)));
+  };
   const section = (id, title, count, ...kids) => h('section', { class: 'section p-sec', id }, h('div', { class: 'sec-head' }, h('h2', null, title), count == null ? null : h('span', { class: 'count' }, count)), ...kids);
   const sub = (id, title, count, ...kids) => h('section', { class: 'p-subsec', id }, h('div', { class: 'sec-head' }, h('h3', null, title), count == null ? null : h('span', { class: 'count' }, count)), ...kids);
   const who = (owner) => h('span', { class: 'p-who ' + (owner === 'you' ? 'you' : 'us') }, owner === 'you' ? 'You' : 'Us');
 
   function hello() {
-    return h('div', { class: 'p-welcome' }, h('h1', { class: 'p-hello' }, 'Hello, ' + firstName(data.client.name)),
-      h('p', { class: 'muted p-biz' }, 'Your project page for ' + data.client.business_name),
-      h('p', { class: 'p-where', id: 'project-at' }, 'Your project is at: ', h('strong', null, stageName())));
+    const stages = data.stages, doneN = stages.filter((x) => x.status === 'done').length;
+    return h('div', { class: 'p-welcome' }, h('h1', { class: 'p-title p-hello' }, 'Hello, ' + firstName(data.client.name)),
+      h('p', { class: 'p-biz' }, 'Your project page for ' + data.client.business_name),
+      h('div', { class: 'p-hero', id: 'project-at' },
+        h('div', { class: 'p-label' }, 'Your project is at'),
+        h('div', { class: 'p-stage' }, stageName()),
+        stages.length ? h('div', { class: 'stage-dots', role: 'img', 'aria-label': doneN + ' of ' + stages.length + ' stages done' }, ...stages.map((x) => h('span', { class: x.status, title: x.name }))) : null));
+  }
+  /* The short explainer video, the same for every client. The owner pastes the YouTube link in the Clients settings; with no link, nothing shows. */
+  function explainer() {
+    const v = data.portal_settings && data.portal_settings.explainer;
+    const id = v && G.youtubeId(v.url);
+    if (!id) return null;
+    const title = v.title || 'How this page works';
+    const wrap = h('div', { class: 'p-video', id: 'explainer' });
+    wrap.append(h('button', { class: 'p-video-play', type: 'button', 'aria-label': 'Play the video: ' + title, onclick: () => {
+      wrap.classList.add('on');
+      wrap.replaceChildren(h('iframe', { class: 'p-video-frame', src: 'https://www.youtube-nocookie.com/embed/' + id + '?autoplay=1&rel=0&playsinline=1', title, allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen', allowfullscreen: true, referrerpolicy: 'strict-origin-when-cross-origin' }));
+    } }, h('span', { class: 'p-play', 'aria-hidden': 'true' }, tabIcon('<path d="M8 5.5v13l11-6.5z" fill="currentColor" stroke="none"/>')),
+      h('span', { class: 'p-video-text' }, h('strong', null, title), h('span', null, 'A short video. Watch it first.'))));
+    return wrap;
+  }
+  /* How to reach us: WhatsApp and Instagram, because those ping the client's phone. Email is the fallback when neither is set. */
+  const contactInfo = () => (data.portal_settings && data.portal_settings.contact) || { whatsapp: '', instagram: '', email: G.AGENCY_EMAIL };
+  const hi = () => 'Hi, it is ' + firstName(data.client.name) + ' from ' + data.client.business_name + '. ';
+  function contactLinks(text) {
+    const c = contactInfo(), out = [];
+    if (c.whatsapp) out.push({ key: 'whatsapp', label: 'WhatsApp', href: 'https://wa.me/' + c.whatsapp + '?text=' + encodeURIComponent(text || hi()) });
+    if (c.instagram) out.push({ key: 'instagram', label: 'Instagram', href: 'https://ig.me/m/' + c.instagram });
+    if (!out.length || c.email) out.push({ key: 'email', label: 'Email', href: 'mailto:' + (c.email || G.AGENCY_EMAIL) + '?subject=' + encodeURIComponent(data.client.business_name) + '&body=' + encodeURIComponent(text || hi()) });
+    return out;
+  }
+  function contactCard(id) {
+    return h('section', { class: 'p-contact', id: id || 'contact', 'aria-labelledby': (id || 'contact') + '-h' },
+      h('h2', { id: (id || 'contact') + '-h' }, 'Need a hand?'),
+      h('p', null, 'Message us. We answer on the app you pick, so you get a notification on your phone.'),
+      h('div', { class: 'p-contact-btns' }, ...contactLinks().map((l) => h('a', { class: 'p-pill', 'data-contact': l.key, href: l.href, target: '_blank', rel: 'noopener noreferrer' }, l.label, icon('chevR', 16)))));
   }
   function welcomeStrip() {
     if (welcomeGone || welcomeSeen(data.client.email)) return null;
@@ -140,15 +183,15 @@ export async function renderPortal(root, ctx) {
         h('ol', { class: 'next-list' },
           formState() !== 'done' ? h('li', null, 'Answer your business questions. It takes about 15 minutes.') : null,
           data.guides.some((g) => !g.done) ? h('li', null, 'Do your setup guides, so we have what we need to start.') : null,
-          h('li', null, 'When something is ready for you to look at, we post it under Updates and send a message here.')), close);
+          h('li', null, 'When something is ready for you to look at, we post it under Updates and tell you on WhatsApp or Instagram.')), close);
     }
     return h('div', { class: 'callout', id: 'thanks', role: 'status' }, h('h2', null, 'Thank you. Here is what happens next'),
       h('ol', { class: 'next-list' },
         signWaiting() ? h('li', null, 'Read and sign your agreement. It is under Start here.') : null,
         h('li', null, 'We read your answers and plan your website.'),
         cur ? h('li', null, 'Your project is now in the ' + cur.name + ' stage. See the timeline below.') : null,
-        h('li', null, 'When something is ready for you to look at, we post it under Updates and send a message here.'),
-        h('li', null, 'If you need to change an answer, send us a message below.')), close);
+        h('li', null, 'When something is ready for you to look at, we post it under Updates and tell you on WhatsApp or Instagram.'),
+        h('li', null, 'If you need to change an answer, message us on WhatsApp or Instagram. It is under More.')), close);
   }
 
   /* ----- START HERE ----- */
@@ -220,7 +263,7 @@ export async function renderPortal(root, ctx) {
     if (formState() !== 'done') return 'We are getting ready for you. When you send your answers, we start to plan your pages.';
     const open = data.tasks.find((t) => t.assignee === 'owner' && !t.done);
     if (open) return 'Next on our list: ' + open.title + '.';
-    if (allStagesDone()) return 'All the stages are done. Send us a message if you need anything.';
+    if (allStagesDone()) return 'All the stages are done. Message us if you need anything.';
     const cur = currentStage();
     return cur ? 'We are in the ' + cur.name + ' stage.' : 'We are setting up your project.';
   }
@@ -260,7 +303,7 @@ export async function renderPortal(root, ctx) {
         s.description ? h('div', { class: 'note' }, s.description) : null))));
   }
   function project() {
-    return h('section', { class: 'section p-sec', id: 'project' }, h('div', { class: 'sec-head' }, h('h2', null, 'Your project')), statusCard(), timeline());
+    return h('section', { class: 'section p-sec', id: 'project' }, statusCard(), timeline());
   }
 
   /* ----- YOUR TO-DO LIST ----- */
@@ -268,7 +311,7 @@ export async function renderPortal(root, ctx) {
     const mine = data.tasks.filter((t) => t.assignee === 'client');
     const sorted = [...mine.filter((t) => !t.done), ...mine.filter((t) => t.done)];
     const open = mine.filter((t) => !t.done).length;
-    return section('todo', 'Your to-do list', open ? open + ' to do' : 'All done',
+    return section('todo', 'Your list', open ? open + ' to do' : 'All done',
       mine.length ? h('ul', { class: 'ledger' }, ...sorted.map((t) => h('li', { class: 'row nolamp todo-row' + (t.done ? ' done' : ''), id: 'todo-' + t.id },
         h('button', { class: 'todo-tick', type: 'button', role: 'checkbox', 'aria-checked': String(t.done), 'aria-label': t.title, onclick: () => run(async () => {
           if (t.title === CT.SIGN_TASK_TITLE) { go('contract'); return; } // this one ticks itself when they sign
@@ -290,25 +333,13 @@ export async function renderPortal(root, ctx) {
           h('div', { class: 'meta todo-owner' }, who('us'), t.done ? 'Done' : 'Not done yet'))))));
   }
 
-  /* ----- UPDATES, MESSAGES, FILES, ANSWERS, ACCOUNT ----- */
+  /* ----- UPDATES, FILES, ANSWERS, ACCOUNT ----- */
   function updates() {
     const [latest, ...older] = data.updates;
     return section('updates', 'Updates from us', data.updates.length || null,
       latest ? h('div', { class: 'p-latest', id: 'latest-update' }, h('div', { class: 'p-label' }, 'Latest update'), h('div', { class: 'ans-text' }, latest.body), h('div', { class: 'meta' }, fmtWhen(latest.created_at))) : h('div', { class: 'empty' }, 'No updates yet. We will post here as soon as work starts.'),
       older.length ? h('details', { class: 'p-earlier' }, h('summary', null, 'Earlier updates (' + older.length + ')', icon('chevR', 16)),
         h('ul', { class: 'ledger' }, ...older.map((u) => h('li', { class: 'row nolamp' }, h('div', { class: 'who' }, h('div', { class: 'ans-text' }, u.body), h('div', { class: 'meta' }, fmtWhen(u.created_at))))))) : null);
-  }
-  function messages() {
-    const unread = data.messages.filter((m) => m.unread).length;
-    const box = h('textarea', { class: 'input', id: 'p-msg', rows: 3, maxlength: '4000', placeholder: 'Write to us here. We read every message.', 'aria-label': 'Your message', oninput: (e) => { msgDraft = e.target.value; } });
-    box.value = msgDraft;
-    return section('messages', 'Messages', unread ? unread + ' new' : null,
-      h('div', { class: 'thread' }, ...(data.messages.length ? data.messages.map((m) => h('div', { class: 'msg ' + (m.from_role === 'client' ? 'me' : 'them') }, h('div', { class: 'msg-body' }, m.body),
-        h('div', { class: 'msg-meta' }, (m.from_role === 'client' ? 'You' : 'Us') + ' · ' + fmtWhen(m.created_at), m.unread ? h('span', { class: 'chip ok', style: 'margin-left:8px' }, 'New') : null))) : [h('div', { class: 'empty' }, 'No messages yet. Ask us anything.')])),
-      h('div', { style: 'display:grid;gap:8px;padding-top:14px' }, box, h('div', null, h('button', { class: 'btn', type: 'button', id: 'p-send', onclick: () => run(async () => {
-        const body = box.value.trim(); if (!body) return;
-        data.messages = (await api('POST', '/api/portal/messages', { body })).messages; msgDraft = ''; keepScroll(draw);
-      }) }, 'Send message'))));
   }
   function links() {
     const title = h('input', { class: 'input', id: 'p-lk-title', maxlength: '120', placeholder: 'What is it? For example: My logo', 'aria-label': 'What is it' });
@@ -321,7 +352,7 @@ export async function renderPortal(root, ctx) {
   }
   function answersCard() {
     if (data.form.status !== 'submitted') return null;
-    return section('answers', 'Your answers', null, h('p', { class: 'hint', style: 'padding-top:10px' }, 'You sent these on ' + fmtWhen(data.form.submitted_at) + '. To change something, send us a message and we will open it up for you.'),
+    return section('answers', 'Your answers', null, h('p', { class: 'hint', style: 'padding-top:10px' }, 'You sent these on ' + fmtWhen(data.form.submitted_at) + '. To change something, message us on WhatsApp or Instagram and we will open it up for you.'),
       h('div', { style: 'padding-top:12px' }, h('button', { class: 'btn ghost', type: 'button', id: 'view-answers', onclick: () => go('answers') }, 'Read my answers')));
   }
   function account() {
@@ -351,30 +382,29 @@ export async function renderPortal(root, ctx) {
   /* ----- screens ----- */
   function drawHome() {
     const parts = {
-      home: [hello(), welcomeStrip(), thanks(), startHere(), urgent(), updates()],
+      home: [hello(), explainer(), welcomeStrip(), thanks(), startHere(), urgent(), updates(), contactCard('contact-home')],
       project: [project(), ourWork()],
       todo: [todoList(), guidesSection(data, openGuide, section)],
-      messages: [messages()],
-      more: [links(), answersCard(), account()],
+      more: [contactCard('contact'), links(), answersCard(), account()],
     };
-    shell.replaceChildren(header(), h('main', { class: 'p-main', id: 'tab-' + tab + '-page' }, ...parts[tab]));
-    if (tab === 'messages' && data.messages.some((m) => m.unread)) api('POST', '/api/portal/read').then(() => { data.messages.forEach((m) => { m.unread = false; }); paintBar(); }).catch(() => {});
+    const title = TITLES[tab] ? h('h1', { class: 'p-title' }, TITLES[tab]) : null;
+    shell.replaceChildren(header(), h('main', { class: 'p-main', id: 'tab-' + tab + '-page' }, title, ...parts[tab]));
   }
-  /* the glass tab bar: which tab is lit, and the little numbers on To-do and Messages */
+  /* the glass tab bar: which tab is lit, and the little number on To-do */
   function paintBar() {
     const idx = Math.max(0, TABS.findIndex((t) => t[0] === tab));
     bar.hidden = view !== 'home';
     shell.classList.toggle('in-flow', view !== 'home');
     requestAnimationFrame(() => bar.style.setProperty('--i', String(idx)));
-    const open = clientOpen().length, unread = data.messages.filter((m) => m.unread).length;
+    const open = clientOpen().length;
     const late = clientOpen().some((t) => t.due_date && daysFromToday(t.due_date) <= DUE_SOON_DAYS) || formState() !== 'done' || signWaiting();
     for (const b of bar.querySelectorAll('.p-tab')) {
-      const k = b.dataset.tab, n = k === 'todo' ? open : k === 'messages' ? unread : 0, badge = b.querySelector('.p-badge');
+      const k = b.dataset.tab, n = k === 'todo' ? open : 0, badge = b.querySelector('.p-badge');
       if (k === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
       b.classList.toggle('alert', k === 'todo' && late);
       badge.textContent = n > 9 ? '9+' : String(n || '');
       badge.hidden = !n;
-      b.setAttribute('aria-label', TABS.find((t) => t[0] === k)[1] + (n ? ', ' + n + (k === 'messages' ? ' new' : ' to do') : ''));
+      b.setAttribute('aria-label', TABS.find((t) => t[0] === k)[1] + (n ? ', ' + n + ' to do' : ''));
     }
   }
   function drawForm() {
@@ -401,29 +431,32 @@ export async function renderPortal(root, ctx) {
     shell.replaceChildren(header(), h('main', { class: 'p-main' }, host));
     renderGuideScreen(host, data, {
       key: guideKey, back: () => { backFromGuide(); window.scrollTo(0, 0); },
-      stuck: (g) => { msgDraft = (msgDraft ? msgDraft + ' ' : '') + 'I am stuck on this guide: ' + g.title + '. '; backFromGuide('messages'); },
-      write: (text) => { msgDraft = (msgDraft ? msgDraft + ' ' : '') + text; backFromGuide('messages'); },
+      /* Stuck: open WhatsApp (or Instagram, or email) with the guide named. Write the message: copy the line so they can paste it to us. */
+      stuck: (g) => { const l = contactLinks(hi() + 'I am stuck on this guide: ' + g.title + '. ')[0]; window.open(l.href, '_blank', 'noopener'); },
+      write: async (text) => { try { await navigator.clipboard.writeText(text); toast('Copied. Paste it in your message to us.'); } catch (e) { toast('Could not copy. Select the words and copy them by hand.', { error: true }); } },
+      contact: () => contactLinks(),
       rerender: (dir) => { const y = window.scrollY; openDir = dir && dir.startsWith('cit_') ? dir : null; draw(); window.scrollTo(0, y); },
       openDir,
     });
   }
   function drawAnswers() {
     shell.replaceChildren(header(), h('main', { class: 'p-main' }, h('p', null, h('button', { class: 'btn ghost sm', type: 'button', id: 'answers-back', onclick: () => go('home') }, icon('chevL', 16), 'Back to my project')),
-      h('h1', null, 'Your answers'), h('p', { class: 'muted', style: 'margin:6px 0 20px' }, 'You sent these on ' + fmtWhen(data.form.submitted_at) + '. To change something, send us a message.'), renderAnswers(data.form.answers)));
+      h('h1', null, 'Your answers'), h('p', { class: 'muted', style: 'margin:6px 0 20px' }, 'You sent these on ' + fmtWhen(data.form.submitted_at) + '. To change something, message us on WhatsApp or Instagram.'), renderAnswers(data.form.answers)));
   }
   function draw(top) {
     if (stopForm) { stopForm(); stopForm = null; }
     if (view === 'form' && data.form.status === 'submitted') view = 'home';
     if (view === 'form') drawForm(); else if (view === 'answers') drawAnswers(); else if (view === 'contract') drawContract(); else if (view === 'guide') drawGuide(); else drawHome();
     document.title = data.client.business_name + ' · Your project';
+    paintBrand();
     paintBar();
     if (top) window.scrollTo(0, 0);
   }
   draw(true);
 
-  /* new messages and updates show up without a reload */
+  /* new updates show up without a reload (not while a video plays, it would restart) */
   const stop = autoRefresh(async () => {
     try { const fresh = await api('GET', '/api/portal'); if (view === 'home') { data = fresh; keepScroll(draw); } } catch (e) { /* ignore, try again next time */ }
-  }, 60000, () => view !== 'home' || /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || '') || !!document.querySelector('dialog[open]'));
+  }, 60000, () => view !== 'home' || /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName || '') || !!document.querySelector('dialog[open], .p-video.on'));
   return () => { stop(); if (stopForm) stopForm(); bar.remove(); document.body.classList.remove('portal-on'); };
 }

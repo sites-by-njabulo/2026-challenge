@@ -73,8 +73,8 @@ export async function renderClient(view, id) {
   let d = await api('GET', '/api/clients/' + id);
   const sec = (title, count, ...kids) => h('section', { class: 'section' }, h('div', { class: 'sec-head' }, h('h2', null, title), count == null ? null : h('span', { class: 'count' }, count)), ...kids);
   const headBox = h('div'), box = () => h('div', { class: 'cbox' });
-  const projectBox = box(), todoBox = box(), guidesBox = box(), updatesBox = box(), msgBox = box(), linksBox = box(), formBox = box(), detailsBox = box(), contractBox = box();
-  view.append(h('p', null, h('a', { class: 'backlink', href: '#/clients' }, icon('chevL', 16), 'All clients')), headBox, projectBox, todoBox, guidesBox, formBox, contractBox, msgBox, updatesBox, linksBox, detailsBox);
+  const projectBox = box(), todoBox = box(), guidesBox = box(), lookBox = box(), updatesBox = box(), msgBox = box(), linksBox = box(), formBox = box(), detailsBox = box(), contractBox = box();
+  view.append(h('p', null, h('a', { class: 'backlink', href: '#/clients' }, icon('chevL', 16), 'All clients')), headBox, projectBox, todoBox, guidesBox, lookBox, formBox, contractBox, msgBox, updatesBox, linksBox, detailsBox);
   const reload = async () => { d = await api('GET', '/api/clients/' + id); drawAll(); };
   const run = async (fn) => { try { await fn(); } catch (e) { toast(e.message, { error: true }); } };
 
@@ -270,6 +270,44 @@ export async function renderClient(view, id) {
   }
 
   /* ----- details ----- */
+  /* ----- how the client's portal looks: their logo and colour (this client), and the video and contact links (every client) ----- */
+  async function shrinkLogo(file) {
+    const bmp = await createImageBitmap(file);
+    for (const max of [440, 320, 220]) {
+      const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+      const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+      for (const [type, q] of [['image/png'], ['image/webp', 0.9]]) { const url = cv.toDataURL(type, q); if (url.startsWith('data:' + type) && url.length < 150000) return url; }
+    }
+    throw new Error('That image is too detailed. Try a simpler logo file.');
+  }
+  function drawLook() {
+    const c = d.client, ps = d.portal_settings || { explainer: null, contact: {} };
+    const colour = h('input', { type: 'color', id: 'brand-color', value: c.brand_color || '#2d5b75', 'aria-label': 'Portal colour', style: 'width:56px;height:44px;padding:2px;border:1px solid var(--rule-strong);border-radius:10px;background:#fff' });
+    const file = h('input', { type: 'file', id: 'logo-file', accept: 'image/png,image/jpeg,image/webp', 'aria-label': 'Logo file', hidden: true, onchange: () => run(async () => {
+      const f = file.files[0]; if (!f) return;
+      d.client = (await api('PATCH', '/api/clients/' + id, { logo_url: await shrinkLogo(f) })).client; drawLook(); toast('Logo saved');
+    }) });
+    const ex = h('input', { class: 'input', id: 'pp-explainer', inputmode: 'url', autocapitalize: 'none', placeholder: 'YouTube link, empty for no video', value: ps.explainer ? ps.explainer.url : '' });
+    const exTitle = h('input', { class: 'input', id: 'pp-explainer-title', maxlength: '120', placeholder: 'Video title, for example: How your project page works', value: ps.explainer ? ps.explainer.title : '' });
+    const wa = h('input', { class: 'input', id: 'pp-whatsapp', inputmode: 'tel', placeholder: 'WhatsApp number with country code, like 27821234567', value: (ps.contact || {}).whatsapp || '' });
+    const ig = h('input', { class: 'input', id: 'pp-instagram', autocapitalize: 'none', placeholder: 'Instagram name, like sitesbynjabulo', value: (ps.contact || {}).instagram || '' });
+    lookBox.replaceChildren(sec('Portal look', 'What the client sees',
+      h('p', { class: 'hint', style: 'padding-top:10px' }, 'Their logo shows top left and their colour is the one accent. Use a logo with a clear or white background. Leave it out and the portal shows their first letter and name.'),
+      h('div', { style: 'display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding-top:12px' },
+        c.logo_url ? h('img', { src: c.logo_url, alt: 'Current logo', style: 'height:44px;max-width:160px;object-fit:contain;background:#fff;border:1px solid var(--rule);border-radius:8px;padding:4px' }) : h('span', { class: 'muted' }, 'No logo yet'),
+        file, h('button', { class: 'btn ghost sm', type: 'button', id: 'logo-pick', onclick: () => file.click() }, icon('plus', 16), c.logo_url ? 'Change logo' : 'Add logo'),
+        c.logo_url ? h('button', { class: 'btn ghost sm', type: 'button', id: 'logo-clear', onclick: () => run(async () => { d.client = (await api('PATCH', '/api/clients/' + id, { logo_url: '' })).client; drawLook(); toast('Logo removed'); }) }, 'Remove logo') : null),
+      h('div', { style: 'display:flex;align-items:center;gap:12px;padding-top:14px' }, h('label', { for: 'brand-color', style: 'font-weight:600' }, 'Portal colour'), colour,
+        h('button', { class: 'btn ghost sm', type: 'button', id: 'brand-save', onclick: () => run(async () => { d.client = (await api('PATCH', '/api/clients/' + id, { brand_color: colour.value })).client; toast('Colour saved'); }) }, 'Save colour'),
+        c.brand_color ? h('button', { class: 'btn ghost sm', type: 'button', onclick: () => run(async () => { d.client = (await api('PATCH', '/api/clients/' + id, { brand_color: '' })).client; drawLook(); toast('Back to the default colour'); }) }, 'Use the default') : null),
+      h('details', { class: 'fold', style: 'margin-top:18px' }, h('summary', null, 'Same for every client: the intro video and how they reach you', icon('chevR', 16)), h('div', { class: 'fold-body', style: 'display:grid;gap:10px;max-width:620px' },
+        h('p', { class: 'hint' }, 'The video shows on every client Home page. Leave the link empty to hide it. The contact buttons open WhatsApp and Instagram, which is how clients reach you now. There is no Messages tab.'),
+        ex, exTitle, wa, ig,
+        h('div', null, h('button', { class: 'btn', type: 'button', id: 'pp-save', onclick: () => run(async () => {
+          d.portal_settings = (await api('PUT', '/api/portal-settings', { explainer_url: ex.value, explainer_title: exTitle.value, whatsapp: wa.value, instagram: ig.value })).portal_settings; drawLook(); toast('Saved');
+        }) }, 'Save'))))));
+  }
   function drawDetails() {
     const c = d.client;
     const f = {};
@@ -284,7 +322,7 @@ export async function renderClient(view, id) {
 
   /* the agreement and deposit section loads itself. When it changes something that shows up in the to-dos (sending or voiding adds or removes "Sign your agreement"), the to-dos are fetched again. */
   const drawContract = () => mountContract(contractBox, id, { sec, run }, async () => { try { const fresh = await api('GET', '/api/clients/' + id); d.tasks = fresh.tasks; drawTodos(); } catch (e) { /* the next reload shows it */ } });
-  function drawAll() { drawHeader(); drawProject(); drawTodos(); drawGuides(); drawForm(); drawContract().catch((e) => contractBox.replaceChildren(h('div', { class: 'banner danger' }, icon('alert'), h('div', null, 'Could not load the agreement. ' + e.message)))); drawMessages(); drawUpdates(); drawLinks(); drawDetails(); }
+  function drawAll() { drawHeader(); drawProject(); drawTodos(); drawGuides(); drawLook(); drawForm(); drawContract().catch((e) => contractBox.replaceChildren(h('div', { class: 'banner danger' }, icon('alert'), h('div', null, 'Could not load the agreement. ' + e.message)))); drawMessages(); drawUpdates(); drawLinks(); drawDetails(); }
   drawAll();
   document.title = d.client.business_name + ' · Lead Tracker';
 }

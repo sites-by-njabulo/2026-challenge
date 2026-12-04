@@ -65,7 +65,7 @@ function stepList(steps, ctx) {
     h('div', { class: 'g-step-text' }, rich(s.t)),
     s.copy ? h('button', { class: 'btn ghost g-btn', type: 'button', onclick: async () => toast((await copyText(G.AGENCY_EMAIL)) ? 'Email copied' : 'Could not copy. Select it and copy by hand.', {}) }, icon('link', 16), 'Copy the email') : null,
     s.link ? h('a', { class: 'btn ghost g-btn', href: s.link.href, target: '_blank', rel: 'noopener noreferrer' }, s.link.label, icon('chevR', 16)) : null,
-    s.message ? h('button', { class: 'btn ghost g-btn', type: 'button', onclick: () => ctx.write(s.message) }, 'Write the message') : null)));
+    s.message ? h('button', { class: 'btn ghost g-btn', type: 'button', onclick: () => ctx.write(s.message) }, 'Copy the message') : null)));
 }
 const bullets = (items) => h('ul', { class: 'g-bullets' }, ...items.map((b) => h('li', null, rich(b))));
 
@@ -127,7 +127,7 @@ export function renderGuideScreen(host, data, ctx) {
   body.push(h('div', { class: 'g-done' },
     h('button', { class: 'btn lampbtn g-donebtn', type: 'button', id: 'guide-done', 'aria-pressed': String(st.done), disabled: blocked, onclick: () => setDone(guide.key, !st.done) }, st.done ? icon('check', 20) : null, st.done ? 'Done. Tap to undo' : 'Done'),
     blocked ? h('p', { class: 'hint', id: 'guide-done-hint' }, 'Tick every directory first. ' + left + ' to go.') : null,
-    h('p', { class: 'g-stuck' }, h('strong', null, 'Stuck? '), h('button', { class: 'btn ghost g-btn', type: 'button', id: 'guide-stuck', onclick: () => ctx.stuck(guide) }, 'Message Njabulo'),
-      h('span', { class: 'meta' }, 'We answer in your Messages. Never type a password there.'))));
+    h('p', { class: 'g-stuck' }, h('strong', null, 'Stuck? '), h('button', { class: 'btn ghost g-btn', type: 'button', id: 'guide-stuck', onclick: () => ctx.stuck(guide) }, 'Message us'),
+      h('span', { class: 'meta' }, 'We answer on WhatsApp or Instagram. Never send a password there.'))));
   host.replaceChildren(...body.filter(Boolean));
 }

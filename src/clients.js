@@ -26,11 +26,11 @@ const DEFAULT_STAGES = [
 ];
 const DEFAULT_CLIENT_TASKS = [
   { title: 'Answer the business questions', detail: 'It takes about 15 minutes. Your answers save as you go.' },
-  { title: 'Send your logo and brand colors', detail: 'Put the logo file in Google Drive or Dropbox and add the link under Links and files. If you do not have a logo, tell us in a message.' },
+  { title: 'Send your logo and brand colors', detail: 'Put the logo file in Google Drive or Dropbox and add the link under Links and files. If you do not have a logo, tell us on WhatsApp or Instagram.' },
   { title: 'Send photos of your work, your team and your trucks', detail: 'Your own photos work better than stock photos. Add a folder link under Links and files.' },
   { title: 'List the services you offer', detail: 'Include the ones you want more of. The business questions have a place for this.' },
   { title: 'List the areas you serve', detail: 'The cities and towns you want jobs in.' },
-  { title: Guides.LOGINS_TODO_TITLE, detail: 'This is the company you pay for yourbusiness.com, like GoDaddy or Namecheap. Do not send passwords in a message. Open the guide to see the safe way to give us access.', guide: 'logins' },
+  { title: Guides.LOGINS_TODO_TITLE, detail: 'This is the company you pay for yourbusiness.com, like GoDaddy or Namecheap. Never send a password in a message. Open the guide to see the safe way to give us access.', guide: 'logins' },
   { title: 'Send your Google Business Profile link', detail: 'This is your listing on Google Maps. Skip this if you do not have one yet.' },
   ...Guides.TODOS.map((t) => ({ title: t.title, detail: t.detail, guide: t.guide })),
   { title: 'Approve the design', detail: 'We will tell you here when it is ready to look at.' },
@@ -86,12 +86,13 @@ function register(A) {
   const inviteState = (r) => (!r.invite_hash ? 'none' : r.invite_expires > nowIso() ? 'pending' : 'expired');
 
   /* what the owner sees about a client. No hashes, ever. */
-  function ownerClient(r) {
+  function ownerClient(r, full) {
     return {
       id: Number(r.id), name: r.name, business_name: r.business_name, email: r.email, phone: r.phone, website: r.website, package: r.package,
       price: r.price, start_date: r.start_date, status: r.status, working_on: r.working_on, notes: r.notes, last_login_at: r.last_login_at,
       created_at: r.created_at, updated_at: r.updated_at, has_password: !!r.password_hash, invite: inviteState(r), invite_expires: r.invite_hash ? r.invite_expires : null,
       deposit_received: !!r.deposit_received, deposit_received_at: r.deposit_received_at || null, deposit_note: r.deposit_note || null, // owner only
+      brand_color: r.brand_color || null, has_logo: !!r.logo_url, ...(full ? { logo_url: r.logo_url || null } : {}),
     };
   }
   const bool = (r, ...ks) => { for (const k of ks) r[k] = !!r[k]; return r; };
@@ -125,6 +126,27 @@ function register(A) {
     const rows = await db.all("SELECT key, value FROM settings WHERE key LIKE 'guide_video_%'");
     const out = {};
     for (const r of rows) { try { const v = JSON.parse(r.value); const k = r.key.slice('guide_video_'.length); if (Guides.GUIDE_KEYS.includes(k) && Guides.youtubeId(v.url)) out[k] = { url: v.url, title: v.title || '' }; } catch (e) { /* ignore a broken row */ } }
+    return out;
+  }
+  /* The portal look: one brand colour and a small logo per client. A logo is a small png, jpeg or webp image kept right in the row, or an https link. */
+  const colourOf = (v) => { const s = String(v == null ? '' : v).trim(); if (!s) return null; if (!/^#[0-9a-fA-F]{6}$/.test(s)) throw bad('Use a colour like #0B5F78.'); return s.toLowerCase(); };
+  const logoOf = (v) => {
+    const s = String(v == null ? '' : v).trim(); if (!s) return null;
+    if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(s)) { if (s.length > 160000) throw bad('That logo file is too big. Use one under 100 KB.'); return s; }
+    if (/^https:\/\/[^\s]{4,500}$/.test(s)) return s;
+    throw bad('The logo must be a png, jpeg or webp image, or an https link to one.');
+  };
+  /* Things that are the same for every client: the short explainer video and how to reach the agency. Kept in settings. */
+  async function portalSettings() {
+    const rows = await db.all("SELECT key, value FROM settings WHERE key IN ('portal_explainer', 'portal_contact')");
+    const out = { explainer: null, contact: { whatsapp: '', instagram: '', email: Guides.AGENCY_EMAIL } };
+    for (const r of rows) {
+      try {
+        const v = JSON.parse(r.value);
+        if (r.key === 'portal_explainer' && Guides.youtubeId(v.url)) out.explainer = { url: v.url, title: v.title || '' };
+        if (r.key === 'portal_contact') out.contact = { whatsapp: String(v.whatsapp || ''), instagram: String(v.instagram || ''), email: String(v.email || '') || Guides.AGENCY_EMAIL };
+      } catch (e) { /* ignore a broken row */ }
+    }
     return out;
   }
   /* The to-do that goes with a guide ticks and unticks with it. */
@@ -239,7 +261,7 @@ function register(A) {
     const id = idParam(c);
     const r = await loadClient(id);
     const [stages, tasks, updates, messages, links, form, guides, guide_videos] = await Promise.all([stageRows(id), taskRows(id, false), updateRows(id), messageRows(id), linkRows(id), formOf(id), guideState(id), guideVideos()]);
-    return { client: ownerClient(r), stages, tasks, updates, messages, links, form, guides, guide_videos, unread: messages.filter((m) => m.from_role === 'client' && !m.owner_read_at).length };
+    return { client: ownerClient(r, true), stages, tasks, updates, messages, links, form, guides, guide_videos, portal_settings: await portalSettings(), unread: messages.filter((m) => m.from_role === 'client' && !m.owner_read_at).length };
   });
 
   route('PATCH', '/api/clients/:id', async (c) => {
@@ -256,6 +278,8 @@ function register(A) {
     if ('start_date' in b) sets.start_date = dateOf(b.start_date, 'Start date');
     if ('working_on' in b) sets.working_on = text(b.working_on, 600, 'Working on now');
     if ('notes' in b) sets.notes = text(b.notes, 4000, 'Notes');
+    if ('brand_color' in b) sets.brand_color = colourOf(b.brand_color);
+    if ('logo_url' in b) sets.logo_url = logoOf(b.logo_url);
     await loadClient(id);
     const keys = Object.keys(sets);
     if (keys.length) {
@@ -264,7 +288,7 @@ function register(A) {
         throw e;
       }
     }
-    return { client: ownerClient(await loadClient(id)) };
+    return { client: ownerClient(await loadClient(id), true) };
   });
 
   route('DELETE', '/api/clients/:id', async (c) => {
@@ -456,6 +480,28 @@ function register(A) {
     }
     return { tasks: await taskRows(id, false) };
   });
+  route('PUT', '/api/portal-settings', async (c) => {
+    const b = c.body || {};
+    if ('explainer_url' in b) {
+      const url = String(b.explainer_url || '').trim();
+      if (!url) await db.run("DELETE FROM settings WHERE key = 'portal_explainer'");
+      else {
+        if (url.length > 300 || !Guides.youtubeId(url)) throw bad('Enter a YouTube link, like https://www.youtube.com/watch?v=abcdefghijk');
+        await db.run("INSERT INTO settings(key, value) VALUES('portal_explainer', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify({ url, title: text(b.explainer_title, 120, 'Video title') || '' }));
+      }
+    }
+    if ('whatsapp' in b || 'instagram' in b || 'email' in b) {
+      const cur = (await portalSettings()).contact;
+      const digits = 'whatsapp' in b ? String(b.whatsapp || '').replace(/[^0-9]/g, '') : cur.whatsapp;
+      if (digits && (digits.length < 8 || digits.length > 15)) throw bad('Enter the WhatsApp number with the country code, like 27821234567.');
+      const handle = 'instagram' in b ? String(b.instagram || '').trim().replace(/^https?:\/\/(www\.)?instagram\.com\//i, '').replace(/^@/, '').replace(/[/?#].*$/, '') : cur.instagram;
+      if (handle && !/^[A-Za-z0-9._]{1,30}$/.test(handle)) throw bad('Enter the Instagram name only, like sitesbynjabulo.');
+      const email = 'email' in b ? String(b.email || '').trim() : cur.email;
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw bad('That email does not look right.');
+      await db.run("INSERT INTO settings(key, value) VALUES('portal_contact', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", JSON.stringify({ whatsapp: digits, instagram: handle, email }));
+    }
+    return { portal_settings: await portalSettings() };
+  });
   /* A video for a guide is the same for every client, so it is kept in settings, not per client. An empty link clears it. */
   route('PUT', '/api/guide-videos/:key', async (c) => {
     const key = guideKey(c);
@@ -491,7 +537,8 @@ function register(A) {
       db.get("SELECT id, status, signed_at FROM contracts WHERE client_id = ? AND status IN ('sent', 'signed')", id)]);
     return {
       // note what is left out on purpose: price, package, notes, invite and password fields, and the deposit date and note
-      client: { name: r.name, business_name: r.business_name, email: r.email, start_date: r.start_date, working_on: r.working_on },
+      client: { name: r.name, business_name: r.business_name, email: r.email, start_date: r.start_date, working_on: r.working_on, logo_url: r.logo_url || null, brand_color: r.brand_color || null },
+      portal_settings: await portalSettings(),
       stages, tasks, updates,
       messages: messages.map((m) => ({ id: m.id, from_role: m.from_role, body: m.body, created_at: m.created_at, unread: m.from_role === 'owner' && !m.client_read_at })),
       links, form,

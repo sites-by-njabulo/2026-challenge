@@ -82,12 +82,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const tap = (sel) => cp.evaluate((s) => { const e = document.querySelector(s); e.scrollIntoView({ block: 'center' }); e.click(); }, sel); // the glass bar can sit over a button at the screen edge, so tap through the page like a thumb after scrolling
     const tabTo = async (k) => { await cp.evaluate((k) => document.querySelector('.p-tab[data-tab="' + k + '"]').click(), k); await sleep(450); }; // the glass tab bar at the bottom
     check('after choosing a password the client lands on the HOME page with the Start here panel, not in the form', await cp.evaluate(() => !document.querySelector('.form-wrap') && !!document.querySelector('.p-start') && /Start here/.test(document.querySelector('#start-h').textContent) && /Hello, Ana/.test(document.querySelector('h1').textContent)), await cp.evaluate(() => document.body.innerText.slice(0, 300)));
-    check('the top says the business name and where the project is', await cp.evaluate(() => /Rivera Plumbing/.test(document.querySelector('.p-welcome').textContent) && /Your project is at: Onboarding/.test(document.querySelector('#project-at').textContent)), await cp.evaluate(() => document.querySelector('.p-welcome').textContent));
+    check('the top says the business name and where the project is', await cp.evaluate(() => /Rivera Plumbing/.test(document.querySelector('.p-welcome').textContent) && /Your project is at\s*Onboarding/.test(document.querySelector('#project-at').textContent)), await cp.evaluate(() => document.querySelector('.p-welcome').textContent));
     check('the short welcome strip says what this page is and can be dismissed', await cp.evaluate(() => /This is your project page\. Everything we do for you shows up here\. Start with the steps below\./.test(document.querySelector('#welcome-strip').textContent) && !!document.querySelector('#welcome-dismiss')), 1);
     check('Start here is the first block after the welcome and shows the form step first with its time, status and one button', await cp.evaluate(() => { const c = document.querySelector('#step-form'); const first = document.querySelector('.p-steps li'); return first === c && /About 15 minutes/.test(c.textContent) && /Not started/.test(c.textContent) && c.querySelectorAll('button').length === 1 && /Start the questions/.test(c.querySelector('button').textContent); }), 1);
     check('the guides step shows About 1 hour in total, and the progress line says 0 of 2 done (no agreement sent yet)', await cp.evaluate(() => /About 1 hour in total/.test(document.querySelector('#step-guides').textContent) && /Not started/.test(document.querySelector('#step-guides').textContent) && /^0 of 2 done$/.test(document.querySelector('#start-progress').textContent.trim()) && !document.querySelector('#step-contract')), await cp.evaluate(() => document.querySelector('.p-start').textContent));
     check('before anything is sent, Needs you now lists the business questions and nothing else', await cp.evaluate(() => { const u = document.querySelector('#urgent'); return !!u && u.querySelectorAll('li').length === 1 && /Answer your business questions/.test(u.textContent); }), 1);
-    check('the glass tab bar sits at the bottom with Home, Project, To-do, Messages and More', await cp.evaluate(() => { const b = document.querySelector('.p-tabbar'); const r = b.getBoundingClientRect(); return [...b.querySelectorAll('.p-tab span:not(.p-badge)')].map((a) => a.textContent).join('|') === 'Home|Project|To-do|Messages|More' && r.bottom > window.innerHeight - 40 && r.top > window.innerHeight / 2 && getComputedStyle(b).position === 'fixed'; }), await cp.evaluate(() => JSON.stringify(document.querySelector('.p-tabbar').getBoundingClientRect())));
+    check('the glass tab bar sits at the bottom with Home, Project, To-do and More, and no Messages tab', await cp.evaluate(() => { const b = document.querySelector('.p-tabbar'); const r = b.getBoundingClientRect(); return [...b.querySelectorAll('.p-tab span:not(.p-badge)')].map((a) => a.textContent).join('|') === 'Home|Project|To-do|More' && !document.getElementById('tab-messages') && r.bottom > window.innerHeight - 40 && r.top > window.innerHeight / 2 && getComputedStyle(b).position === 'fixed'; }), await cp.evaluate(() => JSON.stringify(document.querySelector('.p-tabbar').getBoundingClientRect())));
     await tabTo('project');
     check('the Project tab has a Your project block with working on and happens next', await cp.evaluate(() => /We are getting ready for you/.test(document.querySelector('#working-now').textContent) && document.querySelectorAll('#happens-next li').length >= 2 && /You/.test(document.querySelector('#happens-next li').textContent)), await cp.evaluate(() => document.querySelector('#project').textContent.slice(0, 500)));
     await tabTo('home');
@@ -174,8 +174,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await cp.screenshot({ path: path.join(SHOTS, 'c13-portal-two-steps-phone.png'), fullPage: true });
     await cp.screenshot({ path: path.join(SHOTS, 'h3-home-three-steps-urgent-phone.png') });
     // a tab opens its own page and lights up
-    await tabTo('messages');
-    check('a tab opens its page, lights up and the others go quiet', await cp.evaluate(() => !!document.getElementById('messages') && !document.getElementById('start-here') && document.querySelector('.p-tab[data-tab="messages"]').getAttribute('aria-current') === 'page' && document.querySelectorAll('.p-tab[aria-current="page"]').length === 1), 1);
+    await tabTo('project');
+    check('a tab opens its page, lights up and the others go quiet', await cp.evaluate(() => !!document.getElementById('project') && !document.getElementById('start-here') && document.querySelector('.p-tab[data-tab="project"]').getAttribute('aria-current') === 'page' && document.querySelectorAll('.p-tab[aria-current="page"]').length === 1), 1);
     await tabTo('home');
     await cp.evaluate(() => window.scrollTo(0, 0));
     // the agreement step opens the agreement, and Back returns home
@@ -219,9 +219,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('the client sees start, urgent and updates on Home', await cp.evaluate(() => ['start-here', 'urgent', 'updates'].every((id) => !!document.getElementById(id))), 1);
     await tabTo('project'); await cp.screenshot({ path: path.join(SHOTS, 'g-tab-project-phone.png') }); const seenProject = await cp.evaluate(() => ['project', 'status-card', 'timeline'].every((id) => !!document.getElementById(id)));
     await tabTo('todo'); await cp.screenshot({ path: path.join(SHOTS, 'g-tab-todo-phone.png') }); const seenTodo = await cp.evaluate(() => !!document.getElementById('todo'));
-    await tabTo('messages'); await cp.screenshot({ path: path.join(SHOTS, 'g-tab-messages-phone.png') }); const seenMsg = await cp.evaluate(() => !!document.getElementById('messages'));
-    await tabTo('more'); await cp.screenshot({ path: path.join(SHOTS, 'g-tab-more-phone.png') }); const seenMore = await cp.evaluate(() => !!document.getElementById('links') && !!document.getElementById('account'));
-    check('and project, stage, timeline, to-dos, messages, links and account on their own tabs', seenProject && seenTodo && seenMsg && seenMore, [seenProject, seenTodo, seenMsg, seenMore]);
+    await tabTo('more'); await cp.screenshot({ path: path.join(SHOTS, 'g-tab-more-phone.png') }); const seenMore = await cp.evaluate(() => !!document.getElementById('links') && !!document.getElementById('account') && !!document.getElementById('contact'));
+    check('and project, stage, timeline, to-dos, contact, links and account on their own tabs', seenProject && seenTodo && seenMore, [seenProject, seenTodo, seenMore]);
     await tabTo('home');
     await cp.screenshot({ path: path.join(SHOTS, 'c7-portal-home-phone.png'), fullPage: true });
     await cp.screenshot({ path: path.join(SHOTS, 'h4-home-after-form-phone.png') });
@@ -234,12 +233,29 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await cp.evaluate(() => [...document.querySelectorAll('.todo-tick[aria-checked="false"]')].find((b) => b.getAttribute('aria-label') !== 'Sign your agreement').click()); // that one ticks itself when they sign
     await sleep(500);
     check('tapping a to-do ticks it and it is saved', (await db.get("SELECT COUNT(*) AS n FROM client_tasks WHERE assignee = 'client' AND done = 1")).n >= 2, 1);
-    // message
-    await tabTo('messages');
-    await cp.type('#p-msg', 'Hello, logo is in my Drive.');
-    await tap('#p-send');
-    await sleep(500);
-    check('the client can send a message from the page', (await db.get("SELECT COUNT(*) AS n FROM client_messages WHERE from_role = 'client'")).n === 1 && await cp.evaluate(() => /logo is in my Drive/.test(document.querySelector('.thread').textContent)), 1);
+    // contact: no Messages tab, so WhatsApp, Instagram or email. With nothing set up it falls back to the agency email.
+    await tabTo('more');
+    check('with no WhatsApp set up the contact card falls back to an email link', await cp.evaluate(() => { const l = [...document.querySelectorAll('#contact [data-contact]')]; return l.length === 1 && l[0].dataset.contact === 'email' && /^mailto:sitesbynjabulo@gmail\.com/.test(l[0].getAttribute('href')); }), await cp.evaluate(() => document.querySelector('#contact').textContent));
+    check('and the client cannot reach the portal settings, the colour or the logo', await cp.evaluate(async () => (await Promise.all([fetch('/api/portal-settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{}' }), fetch('/api/clients/1', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brand_color: '#ff0000' }) })].map((p) => p.then((r) => r.status)))).every((c) => c === 403)), 1);
+    // the owner gives the portal this client's look and the shared settings
+    const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const badColour = await page.evaluate(async () => (await fetch('/api/clients/1', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brand_color: 'red' }) })).status);
+    const badLogo = await page.evaluate(async () => (await fetch('/api/clients/1', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ logo_url: 'javascript:alert(1)' }) })).status);
+    check('the server refuses a colour that is not #rrggbb and a logo that is not an image or an https link', badColour === 400 && badLogo === 400, [badColour, badLogo]);
+    const look = await page.evaluate(async (png) => {
+      const a = await fetch('/api/clients/1', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brand_color: '#0B5F78', logo_url: png }) });
+      const b = await fetch('/api/portal-settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ explainer_url: 'https://www.youtube.com/watch?v=abcdefghijk', explainer_title: 'How your project page works', whatsapp: '+27 82 123 4567', instagram: '@sitesbynjabulo' }) });
+      return [a.status, b.status, (await b.json()).portal_settings];
+    }, PNG);
+    check('the owner saves a logo, a colour, the intro video, WhatsApp and Instagram', look[0] === 200 && look[1] === 200 && look[2].contact.whatsapp === '27821234567' && look[2].contact.instagram === 'sitesbynjabulo' && look[2].explainer.title === 'How your project page works', look);
+    await cp.reload({ waitUntil: 'domcontentloaded' });
+    await cp.waitForSelector('.p-tabbar');
+    check('the client sees their logo top left and their own colour as the accent', await cp.evaluate(() => { const i = document.querySelector('.p-head .p-logo'); return !!i && i.getAttribute('alt') === 'Rivera Plumbing' && getComputedStyle(document.querySelector('.portal')).getPropertyValue('--accent').trim().toLowerCase() === '#0b5f78' && getComputedStyle(document.querySelector('.p-tabbar')).getPropertyValue('--accent').trim().toLowerCase() === '#0b5f78'; }), 1);
+    check('the Home page has the intro video as a tap to play tile, and it plays in place', await cp.evaluate(() => { const v = document.querySelector('#explainer .p-video-play'); return !!v && /How your project page works/.test(v.textContent); }) && (await tap('#explainer .p-video-play'), await sleep(300), await cp.evaluate(() => { const f = document.querySelector('#explainer iframe'); return !!f && /youtube-nocookie\.com\/embed\/abcdefghijk/.test(f.src); })), 1);
+    await cp.screenshot({ path: path.join(SHOTS, 'v4-home-branded-phone.png') });
+    await tabTo('more');
+    check('with WhatsApp and Instagram set, the contact card opens both, with the client named in the WhatsApp text', await cp.evaluate(() => { const w = document.querySelector('#contact [data-contact="whatsapp"]'), i = document.querySelector('#contact [data-contact="instagram"]'); return !!w && w.href.startsWith('https://wa.me/27821234567?text=') && decodeURIComponent(w.href).includes('Rivera Plumbing') && !!i && i.href === 'https://ig.me/m/sitesbynjabulo'; }), await cp.evaluate(() => document.querySelector('#contact').innerHTML));
+    await tabTo('home');
 
     /* ---------- client: Step 2, read and sign the agreement on a phone (390 wide) ---------- */
     await cp.setViewport({ width: 390, height: 800 });
@@ -314,7 +330,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await cp.waitForSelector('.guide-wrap #guide-done');
     check('the Open the guide button on a to-do opens that guide', await cp.evaluate(() => /Add us to your Google Business Profile/.test(document.querySelector('.g-title').textContent)), 1);
     check('a guide shows a time, intro, numbered steps (one action each) and the agency email', await cp.evaluate(() => document.querySelectorAll('.g-steps > li').length >= 8 && /About 5 minutes/.test(document.querySelector('.g-meta').textContent) && /sitesbynjabulo@gmail\.com/.test(document.querySelector('.g-steps').textContent) && /Manager/.test(document.querySelector('.g-steps').textContent)), 1);
-    check('the guide ends with Done and a Stuck? Message Njabulo line', await cp.evaluate(() => /^Done$/.test(document.querySelector('#guide-done').textContent.trim()) && /Stuck\?/.test(document.querySelector('.g-stuck').textContent) && /Message Njabulo/.test(document.querySelector('#guide-stuck').textContent)), 1);
+    check('the guide ends with Done and a Stuck? Message us line', await cp.evaluate(() => /^Done$/.test(document.querySelector('#guide-done').textContent.trim()) && /Stuck\?/.test(document.querySelector('.g-stuck').textContent) && /Message us/.test(document.querySelector('#guide-stuck').textContent)), 1);
     check('guide tap targets are 44 px or more and nothing runs off the screen', await bigEnough('.guide-wrap .g-btn, .guide-wrap .g-donebtn, .guide-wrap .g-back') && await noSide() && await cleanWords(), 1);
     await cp.screenshot({ path: path.join(SHOTS, 'g2-guide-gbp-phone.png'), fullPage: true });
     await tap('#guide-done');
@@ -331,10 +347,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // analytics: the measurement id message button
     await openGuide('analytics');
     check('Analytics asks for the Measurement ID and to be added as Editor', await cp.evaluate(() => /Measurement ID/.test(document.body.textContent) && /Editor/.test(document.body.textContent) && /Account access management/.test(document.body.textContent)), 1);
-    await cp.evaluate(() => [...document.querySelectorAll('.g-btn')].find((b) => /Write the message/.test(b.textContent)).click());
-    await cp.waitForSelector('#p-msg');
-    check('Write the message goes to the Messages box with the words ready', await cp.evaluate(() => /^My Google Analytics Measurement ID is:/.test(document.querySelector('#p-msg').value) && document.activeElement === document.querySelector('#p-msg')), await cp.evaluate(() => document.querySelector('#p-msg').value));
-    await cp.$eval('#p-msg', (e) => { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await cp.evaluate(() => { window.__copied = null; navigator.clipboard.writeText = async (t) => { window.__copied = t; }; });
+    await cp.evaluate(() => [...document.querySelectorAll('.g-btn')].find((b) => /Copy the message/.test(b.textContent)).click());
+    await sleep(200);
+    check('Copy the message copies the words ready to paste to us and stays on the guide', await cp.evaluate(() => /^My Google Analytics Measurement ID is:/.test(window.__copied || '') && !!document.querySelector('.guide-wrap')), await cp.evaluate(() => window.__copied));
     // citations: each directory its own tick with progress
     await openGuide('citations');
     check('Citations explains what a citation is, the one rule, and has 7 directories', await cp.evaluate(() => /A citation is any website that lists your business name, address and phone number/.test(document.body.textContent) && /exactly the same as they are on your Google Business Profile/.test(document.querySelector('#guide-rule').textContent) && document.querySelectorAll('details.g-dir').length === 7), 1);
@@ -360,12 +376,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('the list shows citations with its directory count', await cp.evaluate(() => /6 of 6 directories/.test(document.querySelector('.g-row[data-guide="citations"]').textContent)), 1);
     // the safe login note, then Stuck
     await openGuide('logins');
-    check('the safe login guide says never type a password in a message and how to share', await cp.evaluate(() => /Never type a password in a message here/.test(document.body.textContent) && /password manager/.test(document.body.textContent) && /Registrar/.test(document.body.textContent) && !/\b(on a call|phone call|book a call|read it to us)\b/i.test(document.querySelector('.guide-wrap').textContent)), 1);
+    check('the safe login guide says never type a password in a message and how to share', await cp.evaluate(() => /Never type a password in a message/.test(document.body.textContent) && /password manager/.test(document.body.textContent) && /Registrar/.test(document.body.textContent) && !/\b(on a call|phone call|book a call|read it to us)\b/i.test(document.querySelector('.guide-wrap').textContent)), 1);
     check('and fits the phone', await noSide() && await bigEnough('.guide-wrap .g-btn, .guide-wrap .g-donebtn') && await cleanWords(), 1);
+    await cp.evaluate(() => { window.__opened = null; window.open = (u) => { window.__opened = u; return null; }; });
     await tap('#guide-stuck');
-    await cp.waitForSelector('#p-msg');
-    check('Stuck? Message Njabulo goes to the Messages box and names the guide', await cp.evaluate(() => /I am stuck on this guide: Send us a login the safe way/.test(document.querySelector('#p-msg').value)), await cp.evaluate(() => document.querySelector('#p-msg').value));
-    await cp.$eval('#p-msg', (e) => { e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    check('Stuck? Message us opens WhatsApp with the guide named', await cp.evaluate(() => /^https:\/\/wa\.me\/27821234567\?text=/.test(window.__opened || '') && /I am stuck on this guide: Send us a login the safe way/.test(decodeURIComponent(window.__opened))), await cp.evaluate(() => window.__opened));
     // a video the owner sets shows as click to play
     await page.evaluate(async () => { await fetch('/api/guide-videos/gbp', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=abcdefghijk', title: 'Add us on Google in 2 minutes' }) }); });
     await cp.reload({ waitUntil: 'domcontentloaded' });
@@ -409,7 +424,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     /* ---------- owner sees the answers, the unread message, the badge ---------- */
     await page.goto(BASE + '/#/clients');
     await page.waitForSelector('.client-row');
-    check('the Clients list shows Form submitted, the new message and the stage', await page.evaluate(() => { const t = document.querySelector('.client-row').textContent; return /Form submitted/.test(t) && /1 new message/.test(t) && /Onboarding/.test(t); }), await page.evaluate(() => document.querySelector('.client-row').textContent));
+    check('the Clients list shows Form submitted and the stage', await page.evaluate(() => { const t = document.querySelector('.client-row').textContent; return /Form submitted/.test(t) && /Onboarding/.test(t); }), await page.evaluate(() => document.querySelector('.client-row').textContent));
     await page.screenshot({ path: path.join(SHOTS, 'c8-clients-list.png') });
     await page.click('.client-row a');
     await page.waitForSelector('#copy-answers');
@@ -421,7 +436,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     check('the owner reads the answers in a clean read-only layout', await page.evaluate(() => { const a = document.querySelector('.answers'); return !!a && /Rivera Plumbing/.test(a.textContent) && /Water heaters/.test(a.textContent) && /Boise/.test(a.textContent) && !a.querySelector('input,textarea'); }), 1);
     await page.screenshot({ path: path.join(SHOTS, 'c9-owner-answers.png'), fullPage: true });
     check('there is a Copy all answers button and a reopen button', await page.evaluate(() => !!document.querySelector('#copy-answers') && [...document.querySelectorAll('button')].some((b) => /Let the client edit again/.test(b.textContent))), 1);
-    check('the owner sees the client message', await page.evaluate(() => /logo is in my Drive/.test(document.querySelector('.thread').textContent)), 1);
     check('the owner sees which guides the client ticked, with a switch for each guide and directory', await page.evaluate(() => { const l = document.querySelector('#guide-status'); return !!l && l.querySelectorAll('input[data-guide-switch]').length === 12 && /Done/.test(l.querySelector('.gs-row[data-guide="gbp"]').textContent) && /Done/.test(l.querySelector('.gs-row[data-guide="citations"]').textContent) && /6 of 6 directories ticked/.test(l.textContent) && /Not done yet/.test(l.querySelector('.gs-row[data-guide="analytics"]').textContent); }), await page.evaluate(() => (document.querySelector('#guide-status') || {}).textContent));
     await page.screenshot({ path: path.join(SHOTS, 'g6-owner-guides.png'), fullPage: true });
     await page.evaluate(() => document.querySelector('input[data-guide-switch="cit_facebook"]').click());

@@ -159,7 +159,7 @@ export function renderFormEditor(host, opts) {
       missBox.scrollIntoView({ block: 'center' });
       return;
     }
-    if (!(await confirmDialog({ title: 'Send your answers?', message: 'We will read them and start on your project. If you need to change something after this, send us a message and we will open it up again.', confirmLabel: 'Send my answers' }))) return;
+    if (!(await confirmDialog({ title: 'Send your answers?', message: 'We will read them and start on your project. If you need to change something after this, message us on WhatsApp or Instagram and we will open it up again.', confirmLabel: 'Send my answers' }))) return;
     try { await opts.submit(JSON.parse(JSON.stringify(answers))); dead = true; clearTimeout(timer); } catch (e) {
       if (e.data && e.data.missing) { renderSection(false); }
       toast(e.message, { error: true });

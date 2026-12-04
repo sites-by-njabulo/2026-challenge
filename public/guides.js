@@ -55,14 +55,14 @@
         'Search for your business. If it says **Unclaimed**, click **Claim this free business page**. If you cannot find it, choose the option to add it.',
         'Follow Yelp\'s steps to show the business is yours.',
         'Check that your name, address, phone and hours match Google. Add a few photos, a short description and your website link.'],
-      access: { text: 'Click **Account Settings**, then **User Management**, then **Invite a User**. Pick a job title, type {email}, choose your business, and click **Send Invite**. Yelp gives everyone you invite the same access you have. Yelp has only one level. If you do not see **User Management**, send us a message and we will send you Yelp\'s access form. If someone outside your business claimed the page first, they must add us.' } },
+      access: { text: 'Click **Account Settings**, then **User Management**, then **Invite a User**. Pick a job title, type {email}, choose your business, and click **Send Invite**. Yelp gives everyone you invite the same access you have. Yelp has only one level. If you do not see **User Management**, message us on WhatsApp or Instagram and we will send you Yelp\'s access form. If someone outside your business claimed the page first, they must add us.' } },
     { key: 'cit_facebook', name: 'Facebook Page', kind: 'maybe', optional: false,
       why: 'Many people check a business Facebook Page before they call. Google reads it too.',
       link: { label: 'Open Facebook', href: 'https://www.facebook.com' },
       steps: [
         'Open your business Page. No Page yet? Make one from your Facebook menu with the **Pages** option.',
         'Open the **About** part of your Page. Fill in the business name, category, address, phone, website and hours exactly as they are on Google.'],
-      access: { text: 'Switch into your Page, open **Settings**, then **Page access**. Choose to give someone **task access** and add {email}. Turn on **Content**, and turn on **Insights** if you can. Facebook may ask for your password to confirm. If Facebook cannot find that email, send us a message and we will send you our Facebook profile name to search for.' } },
+      access: { text: 'Switch into your Page, open **Settings**, then **Page access**. Choose to give someone **task access** and add {email}. Turn on **Content**, and turn on **Insights** if you can. Facebook may ask for your password to confirm. If Facebook cannot find that email, message us on WhatsApp or Instagram and we will send you our Facebook profile name to search for.' } },
     { key: 'cit_yellowpages', name: 'Yellow Pages', kind: 'shared', optional: false,
       why: 'It is an old and trusted directory that many other sites copy from.',
       link: { label: 'Open Yellow Pages', href: 'https://www.yellowpages.com' },
@@ -109,7 +109,7 @@
         { t: 'Under **Access**, choose **Manager**.' },
         { t: 'Tap **Invite**.' }] }],
       after: 'You will see us on your People and access list. It says Invited until we accept. We accept on our side. You do not need to do anything else.',
-      skip: 'You do not have a Google Business Profile yet? Send us a message here and tell us. Then press Done.',
+      skip: 'You do not have a Google Business Profile yet? Message us on WhatsApp or Instagram and tell us. Then press Done.',
     },
     {
       key: 'search_console', title: 'Set up Google Search Console and add us', minutes: 10,
@@ -126,7 +126,7 @@
             { t: 'Choose **URL prefix**. Type your full website address, starting with https://, and click **Continue**.' },
             { t: 'Choose the **HTML tag** way. You will see a line of code that starts with <meta.' },
             { t: 'Click **Copy**.' },
-            { t: 'Paste it in a message to us here, and press Send. It is safe to send. It is not a password. We put it on your website and message you when it is ready.' },
+            { t: 'Send it to us on WhatsApp or Instagram. It is safe to send. It is not a password. We put it on your website and message you when it is ready.' },
             { t: 'Keep going with the other guides while you wait. When we message you, come back to Search Console and click **Verify**.' }] },
           { h: 'Option B. I can sign in where I bought my web address', lead: 'This uses a DNS record. DNS is like the address book of the internet. A TXT record is one line you add to it, to show the web address is yours.', steps: [
             { t: 'Choose **Domain**. Type your web address without https:// and without www, for example yourbusiness.com. Click **Continue**.' },
@@ -162,7 +162,7 @@
           { t: 'Click **Admin**. It is the gear at the bottom left.' },
           { t: 'Under **Data collection and modification**, click **Data streams**, then click your website.' },
           { t: 'Find **Measurement ID** and copy it.' },
-          { t: 'Paste it in a message to us here and press Send. It is safe to send.', message: 'My Google Analytics Measurement ID is: ' }] },
+          { t: 'Send it to us on WhatsApp or Instagram. It is safe to send.', message: 'My Google Analytics Measurement ID is: ' }] },
         { h: 'Part 3. Add us', steps: [
           { t: 'Stay in **Admin**. Click **Account access management**.' },
           { t: 'Click the blue **+** button, then click **Add users**.' },
@@ -195,19 +195,19 @@
       before: [],
       sections: [
         { h: 'The rules', bullets: [
-          'Never type a password in a message here, in an email, in a text or in WhatsApp.',
+          'Never type a password in a message, in an email, in a text or in WhatsApp.',
           'If a site lets you add a person, add us. The other guides show how. Then we need no password.',
           'Make a new password just for that site. Do not use one you use anywhere else.'] },
         { h: 'How to share a login', steps: [
           { t: 'Use the share tool in a password manager. A password manager is an app that keeps your passwords safe. Bitwarden, 1Password and Dashlane all have a share tool.' },
           { t: 'No password manager? Bitwarden is free, and it takes about 3 minutes to start. Open bitwarden.com.' },
           { t: 'Make a share for that one login only. Set it to end as soon as the tool lets you.' },
-          { t: 'Paste the share link in a message to us here. The link is safe to paste, because it is not the password and it stops working when it ends.' },
+          { t: 'Send us the share link on WhatsApp or Instagram. The link is safe to paste, because it is not the password and it stops working when it ends.' },
           { t: 'Tell us the website and the email or username in the same message. A username is safe to send.' },
           { t: 'When we tell you we are finished, change the password.' }] },
         { h: 'Where did you buy your web address?', lead: 'Your web address is the yourbusiness.com part. The company that sold it to you is called the registrar. We need to know which company it is.', steps: [
           { t: 'Open the ICANN lookup page and type your website address.', link: { label: 'Open lookup.icann.org', href: 'https://lookup.icann.org' } },
-          { t: 'Find the line called **Registrar**. Send us that company name in a message here.' },
+          { t: 'Find the line called **Registrar**. Send us that company name on WhatsApp or Instagram.' },
           { t: 'Look in that company\'s account settings for a way to give another person access. Some call it **Delegate access** or **Share access**. If you find it, add {email}. If not, share the login with the steps above.' }] }],
       after: 'That is all. We take it from here.',
     },

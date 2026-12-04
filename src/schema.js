@@ -161,6 +161,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_contracts_active ON contracts(client_id) W
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS deposit_received INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS deposit_received_at TEXT;
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS deposit_note TEXT;
+/* How the client portal looks for this client: their logo (a small image, kept as a data link or an https link) and one brand colour (#rrggbb). Both optional. */
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS logo_url TEXT;
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS brand_color TEXT;
 /* The setup guides (client portal). One row per client and guide key; no row means switched on and not done. Directory keys start with cit_.
    enabled is the owner's switch for this client, done is the client's tick. The client id always comes from the session. */
 CREATE TABLE IF NOT EXISTS client_guides (
